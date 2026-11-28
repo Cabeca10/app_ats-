@@ -3434,18 +3434,44 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
         body: {
           'chamado_id': chamadoAtual.id,
           'pdf_url': pdfUrl,
+          'origem': 'gerente',
         },
       );
 
-      if (response.status != 200) {
-        throw Exception('Falha ao disparar Edge Function: status ${response.status}');
+      final data = response.data;
+      if (response.status != 200 || (data is Map && data['emailSent'] == false)) {
+        final errMsg = (data is Map && data['error'] != null)
+            ? data['error'].toString()
+            : 'Falha ao disparar Edge Function: status ${response.status}';
+        throw Exception(errMsg);
       }
+
+      final destino = (data is Map &&
+              data['emailDestino'] != null &&
+              data['emailDestino'].toString().trim().isNotEmpty)
+          ? data['emailDestino'].toString().trim()
+          : (chamadoAtual.emailCliente ?? 'o e-mail do cliente');
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('PDF gerado e enviado para o e-mail do cliente com sucesso!'),
-            backgroundColor: Color(0xFF10B981),
+          SnackBar(
+            content: Text('PDF gerado e enviado para $destino com sucesso!'),
+            backgroundColor: const Color(0xFF10B981),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } on FunctionException catch (e) {
+      debugPrint('Erro Edge Function ao enviar PDF para o cliente: $e');
+      final details = e.details;
+      final msgErro = (details is Map && details['error'] != null)
+          ? details['error'].toString()
+          : (e.reasonPhrase ?? e.toString());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Erro ao enviar PDF: $msgErro'),
+            backgroundColor: const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),
         );

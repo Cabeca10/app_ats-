@@ -1267,6 +1267,71 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         modeloMaquina: _modeloMaquina,
       );
 
+      // I. Envio automático do relatório em PDF para o e-mail do cliente cadastrado
+      //    (apenas quando o técnico finaliza/refaz o relatório, nunca no envio de KM p/ Gerente)
+      String emailSuffix = '';
+      bool emailAvisoLaranja = false;
+      if (!widget.isEnvioGerente) {
+        final candidatoForm = _emailCliente.trim();
+        final candidatoChamado = (widget.chamado?.emailCliente ?? '').trim();
+        final emailClienteAtual =
+            (candidatoForm.isNotEmpty && candidatoForm != 'Não informado' && candidatoForm.contains('@'))
+                ? candidatoForm
+                : ((candidatoChamado.isNotEmpty &&
+                        candidatoChamado != 'Não informado' &&
+                        candidatoChamado.contains('@'))
+                    ? candidatoChamado
+                    : '');
+
+        if (pdfUrl == null || _chamadoId.isEmpty || _chamadoId.startsWith('c-')) {
+          emailSuffix = ' (E-mail não enviado: relatório sem link PDF na nuvem)';
+          emailAvisoLaranja = true;
+        } else if (emailClienteAtual.isEmpty) {
+          emailSuffix = ' (E-mail não enviado: cliente sem e-mail cadastrado)';
+          emailAvisoLaranja = true;
+        } else {
+          try {
+            final emailRes = await client.functions.invoke(
+              'send-ats-pdf',
+              body: {
+                'chamado_id': _chamadoId,
+                'pdf_url': pdfUrl,
+                'origem': 'tecnico',
+              },
+            );
+            final data = emailRes.data;
+            final sent = emailRes.status == 200 && data is Map && data['emailSent'] == true;
+            if (sent) {
+              final destino = data['emailDestino']?.toString().trim();
+              emailSuffix =
+                  ' E-mail enviado automaticamente para ${(destino != null && destino.isNotEmpty) ? destino : emailClienteAtual}!';
+            } else {
+              final msgErro = (data is Map && data['error'] != null)
+                  ? data['error'].toString()
+                  : 'Falha ao enviar e-mail.';
+              emailSuffix = ' (E-mail não enviado: $msgErro)';
+              emailAvisoLaranja = true;
+            }
+          } on FunctionException catch (fnErr, stackTrace) {
+            if (kDebugMode) {
+              debugPrint('[AtsForm] Erro Edge Function send-ats-pdf: $fnErr\n$stackTrace');
+            }
+            final details = fnErr.details;
+            final msgErro = (details is Map && details['error'] != null)
+                ? details['error'].toString()
+                : (fnErr.reasonPhrase ?? 'erro no servidor de e-mail');
+            emailSuffix = ' (E-mail não enviado: $msgErro)';
+            emailAvisoLaranja = true;
+          } catch (emailErr, stackTrace) {
+            if (kDebugMode) {
+              debugPrint('[AtsForm] Erro ao disparar e-mail automático: $emailErr\n$stackTrace');
+            }
+            emailSuffix = ' (E-mail não enviado: falha de conexão)';
+            emailAvisoLaranja = true;
+          }
+        }
+      }
+
       if (!mounted) return;
       Navigator.pop(context); // Fecha diálogo de carregamento
       setState(() {
@@ -1276,17 +1341,18 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         _isSubmitting = false;
       });
 
+      final String baseMsg = widget.isEnvioGerente
+          ? 'KM e despesas atualizados em Finalizado v$novaVersao! Relatório p/ Gerente enviado com sucesso.'
+          : (novaVersao > 1
+              ? 'ATS Nº $_numeroAts atualizada para Finalizado v$novaVersao (versão anterior removida)!'
+              : 'ATS Nº $_numeroAts salva como Finalizado v$novaVersao!');
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            widget.isEnvioGerente
-                ? 'KM e despesas atualizados em Finalizado v$novaVersao! Relatório p/ Gerente enviado com sucesso.'
-                : (novaVersao > 1
-                    ? 'ATS Nº $_numeroAts atualizada para Finalizado v$novaVersao (versão anterior removida)!'
-                    : 'ATS Nº $_numeroAts salva como Finalizado v$novaVersao!'),
-          ),
-          backgroundColor: const Color(0xFF10B981),
+          content: Text('$baseMsg$emailSuffix'),
+          backgroundColor: emailAvisoLaranja ? Colors.orange.shade800 : const Color(0xFF10B981),
           behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: emailAvisoLaranja ? 6 : 4),
         ),
       );
 

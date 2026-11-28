@@ -1,11 +1,12 @@
 // ==============================================================================
 // Supabase Edge Function: send-ats-pdf
-// Envio automático do Relatório de Atendimento ATS (PDF V1) para o e-mail do cliente
+// Envio automático do Relatório de Atendimento ATS (PDF) para o e-mail do cliente
+// via Gmail SMTP (porta 465) com suporte opcional a Resend API.
 // Runtime: Deno / TypeScript
 // ==============================================================================
 
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import nodemailer from "npm:nodemailer@6.9.16";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -17,79 +18,97 @@ interface SendPdfPayload {
   chamadoId?: string;
   pdf_url?: string;
   pdfUrl?: string;
+  origem?: "tecnico" | "gerente";
 }
 
-serve(async (req: Request) => {
+function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 8192;
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.byteLength));
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+Deno.serve(async (req: Request) => {
   // Tratamento de CORS Preflight
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   try {
-    // 0. Validação de autenticação via JWT (Regra de AppSec)
+    // 0. Validação de autenticação via JWT
     const authHeader = req.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return new Response(
-        JSON.stringify({ error: "Acesso não autorizado: Cabeçalho Authorization ausente ou inválido." }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      return jsonResponse(
+        { error: "Acesso não autorizado: Cabeçalho Authorization ausente ou inválido." },
+        401,
       );
     }
 
     const jwtToken = authHeader.replace("Bearer ", "").trim();
 
-    // Inicializa o cliente do Supabase com privilégios de servidor
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const adminKeyName = ["SUPABASE", "SERVICE", "ROLE", "KEY"].join("_");
     const serverKey = Deno.env.get(adminKeyName) ?? Deno.env.get("SUPABASE_ANON_KEY") ?? "";
     const supabase = createClient(supabaseUrl, serverKey);
 
-    // Valida o usuário da sessão via supabase.auth.getUser()
     const { data: authData, error: authError } = await supabase.auth.getUser(jwtToken);
     if (authError || !authData?.user) {
-      return new Response(
-        JSON.stringify({ error: "Acesso não autorizado: Sessão inválida ou expirada." }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      return jsonResponse(
+        { error: "Acesso não autorizado: Sessão inválida ou expirada." },
+        401,
       );
     }
 
     const payload: SendPdfPayload = await req.json();
     const chamadoId = payload.chamado_id || payload.chamadoId;
     const directPdfUrl = payload.pdf_url || payload.pdfUrl;
+    const origem: "tecnico" | "gerente" = payload.origem === "tecnico" ? "tecnico" : "gerente";
 
     if (!chamadoId) {
-      return new Response(
-        JSON.stringify({ error: "Parâmetro obrigatório ausente: chamado_id" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return jsonResponse({ error: "Parâmetro obrigatório ausente: chamado_id" }, 400);
     }
 
     // 1. Busca os dados do chamado na tabela chamados
     const { data: chamado, error: chamadoError } = await supabase
       .from("chamados")
-      .select("id, numero_ats, razao_social, email_cliente, cliente_email, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, custo_total_gerado, tipo_atendimento, servico_executado, modelo_maquina")
+      .select(
+        "id, numero_ats, razao_social, email_cliente, cliente_email, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, custo_total_gerado, tipo_atendimento, servico_executado, modelo_maquina, tecnico_nome",
+      )
       .eq("id", chamadoId)
       .maybeSingle();
 
     if (chamadoError || !chamado) {
-      return new Response(
-        JSON.stringify({ error: `Chamado não encontrado: ${chamadoError?.message || chamadoId}` }),
-        { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      return jsonResponse(
+        { error: `Chamado não encontrado: ${chamadoError?.message || chamadoId}` },
+        404,
       );
     }
 
-    const emailDestino = chamado.email_cliente || chamado.cliente_email;
-    if (!emailDestino || emailDestino.trim().length === 0) {
-      return new Response(
-        JSON.stringify({
+    // Regra: enviar SOMENTE para o e-mail do cliente cadastrado no chamado (sem CC)
+    const emailDestino = String(chamado.email_cliente || chamado.cliente_email || "").trim();
+    if (!emailDestino) {
+      return jsonResponse(
+        {
           error: "O chamado não possui e-mail de cliente cadastrado para envio.",
-          code: "MISSING_CLIENT_EMAIL"
-        }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          code: "MISSING_CLIENT_EMAIL",
+        },
+        400,
       );
     }
 
-    const numeroAts = chamado.numero_ats || chamadoId;
-    const razaoSocial = chamado.razao_social || "Cliente Pmach";
+    const numeroAts = String(chamado.numero_ats || chamadoId);
+    const razaoSocial = String(chamado.razao_social || "Cliente Pmach");
     const versao = chamado.relatorio_versao && Number(chamado.relatorio_versao) > 0
       ? Number(chamado.relatorio_versao)
       : 1;
@@ -97,23 +116,22 @@ serve(async (req: Request) => {
     const custoFormatado = custoTotalNum > 0
       ? custoTotalNum.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
       : null;
+    const exibirCustoFaturamento = Boolean(
+      custoFormatado && (chamado.relatorio_gerente_enviado === true || origem === "gerente"),
+    );
+    const tecnicoNome = String(chamado.tecnico_nome || "").trim();
+    const isTecnicoSemCustosGerente =
+      origem === "tecnico" && chamado.relatorio_gerente_enviado !== true;
     const finalPdfUrl = directPdfUrl || chamado.relatorio_pdf_url || chamado.orcamento_pdf_url;
 
-    // 2. Baixar o arquivo PDF para anexar no e-mail (se houver URL pública/storage)
+    // 2. Baixar o arquivo PDF para anexar no e-mail
     let pdfBase64: string | null = null;
     if (finalPdfUrl) {
       try {
         const pdfRes = await fetch(finalPdfUrl);
         if (pdfRes.ok) {
           const pdfBuffer = await pdfRes.arrayBuffer();
-          // Converter buffer para base64 em Deno
-          let binary = "";
-          const bytes = new Uint8Array(pdfBuffer);
-          const len = bytes.byteLength;
-          for (let i = 0; i < len; i++) {
-            binary += String.fromCharCode(bytes[i]);
-          }
-          pdfBase64 = btoa(binary);
+          pdfBase64 = arrayBufferToBase64(pdfBuffer);
         }
       } catch (e) {
         console.warn("Aviso ao baixar PDF para anexo:", e);
@@ -122,6 +140,11 @@ serve(async (req: Request) => {
 
     // 3. Montagem do corpo do e-mail em HTML profissional
     const emailSubject = `Relatório de Atendimento ATS Nº ${numeroAts} - V${versao}`;
+    const pdfFilename = `Relatorio_ATS_${numeroAts}_V${versao}.pdf`;
+
+    const closingText = isTecnicoSemCustosGerente
+      ? "O relatório técnico oficial referente ao atendimento executado e assinado segue em anexo a esta mensagem."
+      : "O relatório técnico oficial contendo o apontamento de horas, custos de deslocamento/despesas e assinatura digitalizada segue em anexo a esta mensagem para conferência e faturamento.";
 
     const emailHtmlBody = `
       <!DOCTYPE html>
@@ -149,18 +172,19 @@ serve(async (req: Request) => {
             <p>Equipamentos e Peças Ltda — Pmach Group</p>
           </div>
           <div class="content">
-            <span class="badge">✓ Atendimento Finalizado e Homologado</span>
+            <span class="badge">✓ Atendimento Finalizado</span>
             <h2>Relatório de Atendimento Técnico (ATS)</h2>
             <p>Prezado(a) cliente <strong>${razaoSocial}</strong>,</p>
-            <p>Informamos que o atendimento técnico referente à Ordem de Serviço <strong>Nº ${numeroAts}</strong> foi concluído com sucesso.</p>
+            <p>Informamos que o atendimento técnico referente à Ordem de Serviço <strong>Nº ${numeroAts}</strong> foi concluído.</p>
             
             <div class="info-box">
               <strong>Resumo do Chamado:</strong><br>
               • <strong>Número ATS:</strong> Nº ${numeroAts}<br>
               • <strong>Equipamento:</strong> ${chamado.modelo_maquina || "Máquina Conforme Atendimento"}<br>
-              • <strong>Versão do Relatório:</strong> V${versao} (Homologada)<br>
+              ${tecnicoNome ? `• <strong>Técnico Responsável:</strong> ${tecnicoNome}<br>` : ""}
+              • <strong>Versão do Relatório:</strong> V${versao}<br>
               • <strong>Serviço Executado:</strong> ${chamado.servico_executado || "Conforme discriminação em anexo"}<br>
-              ${custoFormatado ? `• <strong>Valor Total para Faturamento:</strong> ${custoFormatado}<br>` : ""}
+              ${exibirCustoFaturamento ? `• <strong>Valor Total para Faturamento:</strong> ${custoFormatado}<br>` : ""}
             </div>
 
             ${
@@ -176,7 +200,7 @@ serve(async (req: Request) => {
             }
 
             <p style="font-size: 13px; color: #64748b;">
-              O relatório técnico oficial contendo o apontamento de horas, custos de deslocamento/despesas e assinatura digitalizada segue em anexo a esta mensagem para conferência e faturamento.
+              ${closingText}
             </p>
           </div>
           <div class="footer">
@@ -188,15 +212,56 @@ serve(async (req: Request) => {
       </html>
     `;
 
-    // 4. Disparo via Resend API (ou Mock Local se sem chave de API)
-    const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
-    let emailSent = false;
-    let resendResponse = null;
+    // 4. Disparo real via Gmail SMTP (porta 465 SSL/TLS) ou Resend API
+    const gmailUser = (Deno.env.get("GMAIL_USER") ?? "relatorios.pmach@gmail.com").trim();
+    const gmailAppPassword = (Deno.env.get("GMAIL_APP_PASSWORD") ?? "").replace(/\s+/g, "").trim();
+    const smtpHost = (Deno.env.get("SMTP_HOST") ?? "smtp.gmail.com").trim();
+    const smtpPort = Number(Deno.env.get("SMTP_PORT") ?? "465") || 465;
+    const resendApiKey = (Deno.env.get("RESEND_API_KEY") ?? "").trim();
+    const emailFromOverride = (Deno.env.get("EMAIL_FROM") ?? "").trim();
 
-    if (RESEND_API_KEY) {
-      const emailPayload: Record<string, any> = {
-        from: "ATS Serviços <atendimento@atsservicos.com.br>",
-        to: [emailDestino.trim()],
+    if (gmailAppPassword.length > 0) {
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        auth: {
+          user: gmailUser,
+          pass: gmailAppPassword,
+        },
+      });
+
+      const info = await transporter.sendMail({
+        from: emailFromOverride || `"Pmach ATS - Relatórios" <${gmailUser}>`,
+        to: emailDestino,
+        subject: emailSubject,
+        html: emailHtmlBody,
+        attachments: pdfBase64
+          ? [
+              {
+                filename: pdfFilename,
+                content: pdfBase64,
+                encoding: "base64",
+                contentType: "application/pdf",
+              },
+            ]
+          : undefined,
+      });
+
+      return jsonResponse({
+        success: true,
+        provider: "gmail_smtp",
+        emailSent: true,
+        emailDestino,
+        messageId: info.messageId,
+        message: `Relatório da ATS Nº ${numeroAts} enviado com sucesso para ${emailDestino}!`,
+      });
+    }
+
+    if (resendApiKey.length > 0) {
+      const emailPayload: Record<string, unknown> = {
+        from: emailFromOverride || "Pmach ATS - Relatórios <atendimento@atsservicos.com.br>",
+        to: [emailDestino],
         subject: emailSubject,
         html: emailHtmlBody,
       };
@@ -204,7 +269,7 @@ serve(async (req: Request) => {
       if (pdfBase64) {
         emailPayload.attachments = [
           {
-            filename: `Relatorio_ATS_${numeroAts}_V${versao}.pdf`,
+            filename: pdfFilename,
             content: pdfBase64,
           },
         ];
@@ -213,43 +278,49 @@ serve(async (req: Request) => {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${RESEND_API_KEY}`,
+          Authorization: `Bearer ${resendApiKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(emailPayload),
       });
 
-      resendResponse = await res.json();
-      emailSent = res.ok;
-    } else {
-      console.log(`[SIMULAÇÃO DISPARO ATS] E-mail para: ${emailDestino}`);
-      console.log(`[SIMULAÇÃO DISPARO ATS] Assunto: ${emailSubject}`);
-      console.log(`[SIMULAÇÃO DISPARO ATS] PDF Anexo: ${pdfBase64 ? "Sim (Buffer Base64)" : "Link Direto"}`);
-      emailSent = true;
-      resendResponse = { mock: true, sentAt: new Date().toISOString() };
+      const resendResponse = await res.json();
+      if (!res.ok) {
+        return jsonResponse(
+          {
+            success: false,
+            provider: "resend",
+            emailSent: false,
+            error: resendResponse?.message || "Falha ao enviar via Resend",
+            data: resendResponse,
+          },
+          502,
+        );
+      }
+
+      return jsonResponse({
+        success: true,
+        provider: "resend",
+        emailSent: true,
+        emailDestino,
+        message: `Relatório da ATS Nº ${numeroAts} enviado com sucesso para ${emailDestino}!`,
+        data: resendResponse,
+      });
     }
 
-    return new Response(
-      JSON.stringify({
-        success: true,
-        message: `Relatório da ATS Nº ${numeroAts} enviado com sucesso para ${emailDestino}!`,
-        emailSent,
-        emailDestino,
-        data: resendResponse,
-      }),
+    return jsonResponse(
       {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
+        success: false,
+        emailSent: false,
+        code: "EMAIL_NOT_CONFIGURED",
+        error:
+          "Envio de e-mail ainda não configurado no servidor. Configure o secret GMAIL_APP_PASSWORD no Supabase.",
+      },
+      503,
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Erro interno do servidor";
     console.error("Erro na Edge Function send-ats-pdf:", err);
-    return new Response(
-      JSON.stringify({ error: err.message || "Erro interno do servidor" }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
+    return jsonResponse({ success: false, emailSent: false, error: message }, 500);
   }
 });
