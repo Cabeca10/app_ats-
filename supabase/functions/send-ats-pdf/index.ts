@@ -212,13 +212,65 @@ Deno.serve(async (req: Request) => {
       </html>
     `;
 
-    // 4. Disparo real via Gmail SMTP (porta 465 SSL/TLS) ou Resend API
+    // 4. Disparo real via Google Apps Script (HTTPS), Gmail SMTP (porta 465 SSL/TLS) ou Resend API
+    const gmailWebhookUrl = (Deno.env.get("GMAIL_WEBHOOK_URL") ?? "").trim();
+    const gmailWebhookToken = (Deno.env.get("GMAIL_WEBHOOK_TOKEN") ?? "").trim();
     const gmailUser = (Deno.env.get("GMAIL_USER") ?? "relatorios.pmach@gmail.com").trim();
     const gmailAppPassword = (Deno.env.get("GMAIL_APP_PASSWORD") ?? "").replace(/\s+/g, "").trim();
     const smtpHost = (Deno.env.get("SMTP_HOST") ?? "smtp.gmail.com").trim();
     const smtpPort = Number(Deno.env.get("SMTP_PORT") ?? "465") || 465;
     const resendApiKey = (Deno.env.get("RESEND_API_KEY") ?? "").trim();
     const emailFromOverride = (Deno.env.get("EMAIL_FROM") ?? "").trim();
+
+    if (gmailWebhookUrl.length > 0) {
+      const hookRes = await fetch(gmailWebhookUrl, {
+        method: "POST",
+        redirect: "follow",
+        headers: {
+          "Content-Type": "text/plain;charset=utf-8",
+        },
+        body: JSON.stringify({
+          token: gmailWebhookToken,
+          to: emailDestino,
+          subject: emailSubject,
+          htmlBody: emailHtmlBody,
+          senderName: "Pmach ATS - Relatórios",
+          pdfBase64,
+          pdfFilename,
+        }),
+      });
+
+      const rawText = await hookRes.text();
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+
+      if (!hookRes.ok || parsed?.ok !== true) {
+        const errDetail = parsed?.error
+          ? String(parsed.error)
+          : `Falha no envio via Google Apps Script (HTTP ${hookRes.status})`;
+        return jsonResponse(
+          {
+            success: false,
+            provider: "gmail_apps_script",
+            emailSent: false,
+            error: errDetail,
+          },
+          502,
+        );
+      }
+
+      return jsonResponse({
+        success: true,
+        provider: "gmail_apps_script",
+        emailSent: true,
+        emailDestino,
+        message: `Relatório da ATS Nº ${numeroAts} enviado com sucesso para ${emailDestino}!`,
+      });
+    }
 
     if (gmailAppPassword.length > 0) {
       const transporter = nodemailer.createTransport({
@@ -314,7 +366,7 @@ Deno.serve(async (req: Request) => {
         emailSent: false,
         code: "EMAIL_NOT_CONFIGURED",
         error:
-          "Envio de e-mail ainda não configurado no servidor. Configure o secret GMAIL_APP_PASSWORD no Supabase.",
+          "Envio de e-mail ainda não configurado no servidor. Configure GMAIL_WEBHOOK_URL (Apps Script) ou GMAIL_APP_PASSWORD nos Secrets do Supabase.",
       },
       503,
     );
