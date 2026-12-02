@@ -28,6 +28,15 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const chunkSize = 8192;
@@ -79,11 +88,33 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Parâmetro obrigatório ausente: chamado_id" }, 400);
     }
 
-    // 1. Busca os dados do chamado na tabela chamados
+    // 1. Verifica usuário ativo em public.usuarios e busca os dados do chamado
+    const { data: callerRow } = await supabase
+      .from("usuarios")
+      .select("id, role, perfil, ativo")
+      .eq("id", authData.user.id)
+      .maybeSingle();
+
+    if (callerRow?.ativo === false) {
+      return jsonResponse({ error: "Acesso negado: conta de usuário desativada." }, 403);
+    }
+
+    const callerRole = String(
+      callerRow?.role || callerRow?.perfil || authData.user.app_metadata?.role || "",
+    )
+      .toLowerCase()
+      .trim();
+    const isGerente = ["gerente", "gerente_tecnico"].includes(callerRole);
+    const isTecnico = callerRole === "tecnico";
+
+    if (!isGerente && !isTecnico) {
+      return jsonResponse({ error: "Acesso negado: usuário sem perfil autorizado." }, 403);
+    }
+
     const { data: chamado, error: chamadoError } = await supabase
       .from("chamados")
       .select(
-        "id, numero_ats, razao_social, email_cliente, cliente_email, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, custo_total_gerado, tipo_atendimento, servico_executado, modelo_maquina, tecnico_nome",
+        "id, numero_ats, razao_social, email_cliente, cliente_email, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, custo_total_gerado, tipo_atendimento, servico_executado, modelo_maquina, tecnico_nome, tecnico_id, id_tecnico, tecnico2_id",
       )
       .eq("id", chamadoId)
       .maybeSingle();
@@ -93,6 +124,32 @@ Deno.serve(async (req: Request) => {
         { error: `Chamado não encontrado: ${chamadoError?.message || chamadoId}` },
         404,
       );
+    }
+
+    if (!isGerente) {
+      const uid = authData.user.id;
+      let isAssigned =
+        chamado.tecnico_id === uid ||
+        chamado.id_tecnico === uid ||
+        chamado.tecnico2_id === uid;
+
+      if (!isAssigned) {
+        const { data: diasRow } = await supabase
+          .from("ats_dias_trabalho")
+          .select("id")
+          .eq("chamado_id", chamado.id)
+          .contains("tecnicos_ids", [uid])
+          .limit(1)
+          .maybeSingle();
+        isAssigned = Boolean(diasRow);
+      }
+
+      if (!isAssigned) {
+        return jsonResponse(
+          { error: "Acesso negado: você não está vinculado a este chamado." },
+          403,
+        );
+      }
     }
 
     // Regra: enviar SOMENTE para o e-mail do cliente cadastrado no chamado (sem CC)
@@ -117,12 +174,20 @@ Deno.serve(async (req: Request) => {
       ? custoTotalNum.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
       : null;
     const exibirCustoFaturamento = Boolean(
-      custoFormatado && (chamado.relatorio_gerente_enviado === true || origem === "gerente"),
+      custoFormatado && (chamado.relatorio_gerente_enviado === true || (origem === "gerente" && isGerente)),
     );
     const tecnicoNome = String(chamado.tecnico_nome || "").trim();
     const isTecnicoSemCustosGerente =
       origem === "tecnico" && chamado.relatorio_gerente_enviado !== true;
-    const finalPdfUrl = directPdfUrl || chamado.relatorio_pdf_url || chamado.orcamento_pdf_url;
+
+    const storagePrefix = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/orcamentos/`;
+    const safeDirectPdfUrl =
+      directPdfUrl && directPdfUrl.startsWith(storagePrefix) ? directPdfUrl : null;
+    const candidatePdfUrl = safeDirectPdfUrl || chamado.relatorio_pdf_url || chamado.orcamento_pdf_url;
+    const finalPdfUrl =
+      candidatePdfUrl && String(candidatePdfUrl).startsWith(storagePrefix)
+        ? String(candidatePdfUrl)
+        : null;
 
     // 2. Baixar o arquivo PDF para anexar no e-mail
     let pdfBase64: string | null = null;
@@ -174,24 +239,24 @@ Deno.serve(async (req: Request) => {
           <div class="content">
             <span class="badge">✓ Atendimento Finalizado</span>
             <h2>Relatório de Atendimento Técnico (ATS)</h2>
-            <p>Prezado(a) cliente <strong>${razaoSocial}</strong>,</p>
-            <p>Informamos que o atendimento técnico referente à Ordem de Serviço <strong>Nº ${numeroAts}</strong> foi concluído.</p>
+            <p>Prezado(a) cliente <strong>${escapeHtml(razaoSocial)}</strong>,</p>
+            <p>Informamos que o atendimento técnico referente à Ordem de Serviço <strong>Nº ${escapeHtml(numeroAts)}</strong> foi concluído.</p>
             
             <div class="info-box">
               <strong>Resumo do Chamado:</strong><br>
-              • <strong>Número ATS:</strong> Nº ${numeroAts}<br>
-              • <strong>Equipamento:</strong> ${chamado.modelo_maquina || "Máquina Conforme Atendimento"}<br>
-              ${tecnicoNome ? `• <strong>Técnico Responsável:</strong> ${tecnicoNome}<br>` : ""}
+              • <strong>Número ATS:</strong> Nº ${escapeHtml(numeroAts)}<br>
+              • <strong>Equipamento:</strong> ${escapeHtml(chamado.modelo_maquina || "Máquina Conforme Atendimento")}<br>
+              ${tecnicoNome ? `• <strong>Técnico Responsável:</strong> ${escapeHtml(tecnicoNome)}<br>` : ""}
               • <strong>Versão do Relatório:</strong> V${versao}<br>
-              • <strong>Serviço Executado:</strong> ${chamado.servico_executado || "Conforme discriminação em anexo"}<br>
-              ${exibirCustoFaturamento ? `• <strong>Valor Total para Faturamento:</strong> ${custoFormatado}<br>` : ""}
+              • <strong>Serviço Executado:</strong> ${escapeHtml(chamado.servico_executado || "Conforme discriminação em anexo")}<br>
+              ${exibirCustoFaturamento ? `• <strong>Valor Total para Faturamento:</strong> ${escapeHtml(custoFormatado)}<br>` : ""}
             </div>
 
             ${
               finalPdfUrl
                 ? `
             <div class="button-container">
-              <a href="${finalPdfUrl}" target="_blank" class="btn-download">
+              <a href="${escapeHtml(finalPdfUrl)}" target="_blank" rel="noopener noreferrer" class="btn-download">
                 Visualizar Relatório Completo (PDF)
               </a>
             </div>

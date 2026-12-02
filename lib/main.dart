@@ -238,20 +238,39 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   Future<void> _resolverPerfilAutomatico(User user) async {
     String? role;
+    bool contaDesativada = false;
+    bool consultaServidorOk = false;
     try {
       final row = await Supabase.instance.client
           .from('usuarios')
-          .select('role, perfil')
+          .select('role, perfil, ativo')
           .eq('id', user.id)
           .maybeSingle();
+      consultaServidorOk = true;
       if (row != null) {
-        role = (row['role'] ?? row['perfil'])?.toString();
+        if (row['ativo'] == false) {
+          contaDesativada = true;
+        } else {
+          role = (row['role'] ?? row['perfil'])?.toString();
+        }
       }
     } catch (_) {}
 
+    if (contaDesativada) {
+      AppAuthState.currentUserRole = null;
+      await Supabase.instance.client.auth.signOut();
+      return;
+    }
+
     if (role == null || role.isEmpty) {
-      role = user.appMetadata['role']?.toString() ??
-          user.userMetadata?['role']?.toString();
+      // Nunca utiliza userMetadata para autorização (editável pelo usuário no JWT)
+      role = user.appMetadata['role']?.toString();
+    }
+
+    if ((role == null || role.isEmpty) && consultaServidorOk) {
+      AppAuthState.currentUserRole = null;
+      await Supabase.instance.client.auth.signOut();
+      return;
     }
 
     TecnicosService.instance.inicializarESincronizar();

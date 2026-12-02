@@ -19,7 +19,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   
   bool _isLoading = false;
   bool _obscurePassword = true;
-  bool _isSignUpMode = false;
 
   late AnimationController _fadeController;
   late Animation<double> _fadeAnimation;
@@ -57,99 +56,92 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     final password = _passwordController.text.trim();
 
     try {
-      if (_isSignUpMode) {
-        // Sign Up Flow com atribuição de role
-        final role = AppAuthState.selectedRole.toLowerCase() == 'gerente' ? 'gerente' : 'tecnico';
-        final authRes = await Supabase.instance.client.auth.signUp(
-          email: email,
-          password: password,
-          data: {'role': role},
-        );
+      // Sign In Flow exclusivo (novas contas devem ser provisionadas pelo Gerente)
+      final authRes = await Supabase.instance.client.auth.signInWithPassword(
+        email: email,
+        password: password,
+      );
 
-        if (authRes.user != null) {
-          try {
-            await Supabase.instance.client.from('usuarios').insert({
-              'id': authRes.user!.id,
-              'nome': email.split('@').first,
-              'email': email,
-              'perfil': role,
-            });
-          } catch (e, stackTrace) {
-            if (kDebugMode) {
-              debugPrint('[Login] Erro ao salvar perfil do usuário na tabela usuarios: $e\n$stackTrace');
-            }
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Aviso: Perfil criado, mas houve lentidão na sincronização com o servidor.'),
-                  backgroundColor: Colors.orange,
-                ),
-              );
-            }
-          }
-        }
+      if (authRes.user != null) {
+        String? role;
+        bool contaDesativada = false;
+        bool consultaServidorOk = false;
 
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Conta criada com sucesso! Faça login para continuar.'),
-              backgroundColor: Colors.green,
-            ),
-          );
-          setState(() {
-            _isSignUpMode = false;
-          });
-        }
-      } else {
-        // Sign In Flow com detecção de perfil inteligente
-        final authRes = await Supabase.instance.client.auth.signInWithPassword(
-          email: email,
-          password: password,
-        );
-
-        if (authRes.user != null) {
-          String? role = authRes.user!.userMetadata?['role']?.toString();
-          if (role == null || role.isEmpty) {
-            try {
-              final userRow = await Supabase.instance.client
-                  .from('usuarios')
-                  .select('perfil')
-                  .eq('id', authRes.user!.id)
-                  .maybeSingle();
-              if (userRow != null && userRow['perfil'] != null) {
-                role = userRow['perfil'].toString();
-              }
-            } catch (e, stackTrace) {
-              if (kDebugMode) {
-                debugPrint('[Login] Falha ao consultar perfil na tabela usuarios: $e\n$stackTrace');
-              }
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Falha na comunicação. Não foi possível verificar o perfil no servidor.'),
-                    backgroundColor: Colors.orange,
-                  ),
-                );
-              }
-            }
-          }
-          if (role != null) {
-            final normalizedRole = role.toLowerCase().trim();
-            AppAuthState.currentUserRole = normalizedRole;
-
-            if (normalizedRole == 'gerente_tecnico') {
-              // Perfil híbrido: respeita a aba em que o usuário está (Gerente ou Técnico)
-              AppAuthState.selectedRole = (AppAuthState.selectedRole == 'Gerente') ? 'Gerente' : 'Técnico';
-            } else if (normalizedRole == 'gerente') {
-              AppAuthState.selectedRole = 'Gerente';
+        try {
+          final userRow = await Supabase.instance.client
+              .from('usuarios')
+              .select('role, perfil, ativo')
+              .eq('id', authRes.user!.id)
+              .maybeSingle();
+          consultaServidorOk = true;
+          if (userRow != null) {
+            if (userRow['ativo'] == false) {
+              contaDesativada = true;
             } else {
-              AppAuthState.selectedRole = 'Técnico';
+              role = (userRow['role'] ?? userRow['perfil'])?.toString();
             }
           }
-
-          await OfflineStorageService.instance.salvarPerfilSelecionado(AppAuthState.selectedRole);
-          ChamadosService.instance.inicializarESincronizar();
+        } catch (e, stackTrace) {
+          if (kDebugMode) {
+            debugPrint('[Login] Falha ao consultar perfil na tabela usuarios: $e\n$stackTrace');
+          }
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Falha na comunicação. Não foi possível verificar o perfil no servidor.'),
+                backgroundColor: Colors.orange,
+              ),
+            );
+          }
         }
+
+        if (contaDesativada) {
+          await Supabase.instance.client.auth.signOut();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Esta conta foi desativada pelo Gerente.'),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+          }
+          return;
+        }
+
+        if (role == null || role.isEmpty) {
+          // Apenas appMetadata (gerenciado pelo servidor), nunca userMetadata
+          role = authRes.user!.appMetadata['role']?.toString();
+        }
+
+        if ((role == null || role.isEmpty) && consultaServidorOk) {
+          await Supabase.instance.client.auth.signOut();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Conta sem perfil ativo liberado. Solicite acesso ao Gerente.'),
+                backgroundColor: Colors.redAccent,
+              ),
+            );
+          }
+          return;
+        }
+
+        if (role != null) {
+          final normalizedRole = role.toLowerCase().trim();
+          AppAuthState.currentUserRole = normalizedRole;
+
+          if (normalizedRole == 'gerente_tecnico') {
+            // Perfil híbrido: respeita a aba em que o usuário está (Gerente ou Técnico)
+            AppAuthState.selectedRole = (AppAuthState.selectedRole == 'Gerente') ? 'Gerente' : 'Técnico';
+          } else if (normalizedRole == 'gerente') {
+            AppAuthState.selectedRole = 'Gerente';
+          } else {
+            AppAuthState.selectedRole = 'Técnico';
+          }
+        }
+
+        await OfflineStorageService.instance.salvarPerfilSelecionado(AppAuthState.selectedRole);
+        ChamadosService.instance.inicializarESincronizar();
       }
     } on AuthException catch (e) {
       final msgOriginal = e.message;
@@ -312,14 +304,12 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Text(
-                        _isSignUpMode 
-                            ? 'Crie sua conta para começar' 
-                            : 'Insira suas credenciais para acessar o portal',
+                      const Text(
+                        'Insira suas credenciais para acessar o portal',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 14,
-                          color: Colors.grey.shade400,
+                          color: Color(0xFFBDBDBD),
                         ),
                       ),
                       const SizedBox(height: 36),
@@ -511,34 +501,33 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                               ),
                               const SizedBox(height: 12),
 
-                              // Forgot password link (only in login mode)
-                              if (!_isSignUpMode)
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton(
-                                    onPressed: () {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Função de recuperação de senha não configurada.'),
-                                          backgroundColor: Colors.blueAccent,
-                                        ),
-                                      );
-                                    },
-                                    style: TextButton.styleFrom(
-                                      padding: EdgeInsets.zero,
-                                      minimumSize: Size.zero,
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: const Text(
-                                      'Esqueceu a senha?',
-                                      style: TextStyle(
-                                        color: Color(0xFF4A90E2),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
+                              // Forgot password link
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: () {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Solicite ao Gerente a redefinição da senha em Equipe Técnica.'),
+                                        backgroundColor: Color(0xFF0A369D),
                                       ),
+                                    );
+                                  },
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: const Text(
+                                    'Esqueceu a senha?',
+                                    style: TextStyle(
+                                      color: Color(0xFF4A90E2),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
+                              ),
                               const SizedBox(height: 28),
 
                               // Auth Action Button
@@ -564,9 +553,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                           strokeWidth: 2,
                                         ),
                                       )
-                                    : Text(
-                                        _isSignUpMode ? 'Criar Conta' : 'Entrar',
-                                        style: const TextStyle(
+                                    : const Text(
+                                        'Entrar',
+                                        style: TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.bold,
                                         ),
@@ -578,31 +567,11 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                       ),
                       const SizedBox(height: 28),
 
-                      // Toggle Auth Mode Link
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            _isSignUpMode ? 'Já possui uma conta?' : 'Não possui uma conta?',
-                            style: TextStyle(color: Colors.grey.shade400, fontSize: 14),
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              setState(() {
-                                _isSignUpMode = !_isSignUpMode;
-                                _formKey.currentState?.reset();
-                              });
-                            },
-                            child: Text(
-                              _isSignUpMode ? 'Fazer Login' : 'Cadastre-se',
-                              style: const TextStyle(
-                                color: Color(0xFF4A90E2),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                        ],
+                      // Security notice (signups managed exclusively by Manager)
+                      Text(
+                        'Acesso restrito à equipe Pmach.\nNovas contas são cadastradas pelo Gerente.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.grey.shade400, fontSize: 13, height: 1.4),
                       ),
                     ],
                   ),

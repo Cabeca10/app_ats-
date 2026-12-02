@@ -62,13 +62,17 @@ serve(async (req: Request) => {
     // 2. Verifica permissão de Gerente na tabela public.usuarios (nunca em user_metadata)
     const { data: callerRow, error: callerError } = await supabaseAdmin
       .from("usuarios")
-      .select("id, role, perfil")
+      .select("id, role, perfil, ativo")
       .eq("id", authData.user.id)
       .maybeSingle();
 
     const callerRole = String(callerRow?.role || callerRow?.perfil || "").toLowerCase().trim();
-    if (callerError || !["gerente", "gerente_tecnico"].includes(callerRole)) {
-      return jsonResponse({ error: "Apenas gerentes podem gerenciar contas de técnicos." }, 403);
+    if (
+      callerError ||
+      callerRow?.ativo === false ||
+      !["gerente", "gerente_tecnico"].includes(callerRole)
+    ) {
+      return jsonResponse({ error: "Apenas gerentes ativos podem gerenciar contas de técnicos." }, 403);
     }
 
     const payload: ManageTechnicianPayload = await req.json();
