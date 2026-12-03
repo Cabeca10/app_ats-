@@ -501,6 +501,8 @@ class ChamadosService {
     String? endereco,
     String? modeloMaquina,
     String? numeroSerie,
+    String? emailCliente,
+    String? telefone,
   }) async {
     final agora = DateTime.now();
 
@@ -550,6 +552,13 @@ class ChamadosService {
     }
     if (numeroSerie != null && numeroSerie.trim().isNotEmpty) {
       updateData['numero_serie'] = numeroSerie.trim();
+    }
+    if (emailCliente != null && emailCliente.trim().isNotEmpty) {
+      updateData['email_cliente'] = emailCliente.trim();
+      updateData['cliente_email'] = emailCliente.trim();
+    }
+    if (telefone != null && telefone.trim().isNotEmpty) {
+      updateData['telefone'] = telefone.trim();
     }
 
     bool remotoSucesso = false;
@@ -601,6 +610,12 @@ class ChamadosService {
           endereco: endereco ?? atual.endereco,
           modeloMaquina: modeloMaquina ?? atual.modeloMaquina,
           numeroSerie: numeroSerie ?? atual.numeroSerie,
+          emailCliente: (emailCliente != null && emailCliente.trim().isNotEmpty)
+              ? emailCliente.trim()
+              : atual.emailCliente,
+          telefone: (telefone != null && telefone.trim().isNotEmpty)
+              ? telefone.trim()
+              : atual.telefone,
           termosAceitos: true,
           aceiteData: agora,
           pendingSync: !remotoSucesso,

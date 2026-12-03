@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:signature/signature.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../models/chamado.dart';
 import '../../models/log_horas_custos.dart';
 import '../../models/dia_trabalho.dart';
@@ -73,6 +74,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   // 4. Assinatura e Versionamento
   late final SignatureController _signatureController;
   final _responsavelNomeCtrl = TextEditingController();
+  final _emailRelatorioCtrl = TextEditingController();
+  final _whatsappRelatorioCtrl = TextEditingController();
   int _versaoRelatorioAtual = 0;
   String? _relatorioPdfUrlAnterior;
   String? _assinaturaUrlAnterior;
@@ -87,6 +90,14 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   String? _observacoesLogAnterior;
 
   int get _proximaVersaoRelatorio => _versaoRelatorioAtual > 0 ? _versaoRelatorioAtual + 1 : 1;
+
+  String _emailValido(String? raw) {
+    final v = (raw ?? '').trim();
+    if (v.isEmpty || v == 'Não informado' || !v.contains('@') || !v.contains('.')) {
+      return '';
+    }
+    return v;
+  }
 
   bool _isPngValido(Uint8List bytes) {
     return bytes.length >= 8 &&
@@ -125,8 +136,13 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       _fabricante = c.fabricante ?? 'N/A';
       _numeroSerie = c.numeroSerie ?? 'N/A';
       _defeitoRelatado = c.defeitoRelatado ?? 'Nenhum defeito cadastrado';
-      _responsavelNomeCtrl.text = c.responsavelAceiteNome ?? '';
       _versaoRelatorioAtual = c.relatorioVersao;
+      _responsavelNomeCtrl.text =
+          (widget.isRevisao || widget.isEnvioGerente || _versaoRelatorioAtual > 0)
+              ? (c.responsavelAceiteNome ?? '')
+              : '';
+      _emailRelatorioCtrl.text = _emailValido(c.emailCliente);
+      _whatsappRelatorioCtrl.text = (c.telefone ?? '').trim();
       _relatorioPdfUrlAnterior = c.relatorioPdfUrl;
       _assinaturaUrlAnterior = c.assinaturaUrl;
       _relatorioGerenteEnviadoAtual = c.relatorioGerenteEnviado;
@@ -172,8 +188,17 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         _relatorioCustosJsonAtual ??= cMemoria.relatorioCustosJson;
         if (cMemoria.responsavelAceiteNome != null &&
             cMemoria.responsavelAceiteNome!.trim().isNotEmpty &&
-            _responsavelNomeCtrl.text.trim().isEmpty) {
+            _responsavelNomeCtrl.text.trim().isEmpty &&
+            (widget.isRevisao || widget.isEnvioGerente || _versaoRelatorioAtual > 0)) {
           _responsavelNomeCtrl.text = cMemoria.responsavelAceiteNome!.trim();
+        }
+        if (_emailRelatorioCtrl.text.trim().isEmpty) {
+          _emailRelatorioCtrl.text = _emailValido(cMemoria.emailCliente);
+        }
+        if (_whatsappRelatorioCtrl.text.trim().isEmpty &&
+            cMemoria.telefone != null &&
+            cMemoria.telefone!.trim().isNotEmpty) {
+          _whatsappRelatorioCtrl.text = cMemoria.telefone!.trim();
         }
         if (cMemoria.servicoExecutado != null && cMemoria.servicoExecutado!.trim().isNotEmpty) {
           _servicoExecutadoCtrl.text = cMemoria.servicoExecutado!.trim();
@@ -294,8 +319,17 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         if (offlineData['observacoes'] != null) {
           _observacoesLogAnterior = offlineData['observacoes'].toString();
         }
-        if (offlineData['responsavel_nome'] != null) {
+        if (offlineData['responsavel_nome'] != null &&
+            offlineData['responsavel_nome'].toString().trim().isNotEmpty) {
           _responsavelNomeCtrl.text = offlineData['responsavel_nome'].toString();
+        }
+        if (offlineData['email_relatorio'] != null &&
+            offlineData['email_relatorio'].toString().trim().isNotEmpty) {
+          _emailRelatorioCtrl.text = offlineData['email_relatorio'].toString().trim();
+        }
+        if (offlineData['whatsapp_relatorio'] != null &&
+            offlineData['whatsapp_relatorio'].toString().trim().isNotEmpty) {
+          _whatsappRelatorioCtrl.text = offlineData['whatsapp_relatorio'].toString().trim();
         }
         if (offlineData['assinatura_png_base64'] != null &&
             offlineData['assinatura_png_base64'].toString().isNotEmpty) {
@@ -405,7 +439,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       // 1. Busca dados atualizados do chamado (memorial servico_executado, responsavel, tipo_atendimento, email)
       Map<String, dynamic>? chamadoRes;
       const selectFieldsSync =
-          'id, servico_executado, responsavel_aceite_nome, tipo_atendimento, email_cliente, cliente_email, relatorio_pdf_url, relatorio_versao, assinatura_url, relatorio_gerente_enviado, relatorio_gerente_data, custo_total_gerado, relatorio_custos_json';
+          'id, servico_executado, responsavel_aceite_nome, tipo_atendimento, email_cliente, cliente_email, telefone, relatorio_pdf_url, relatorio_versao, assinatura_url, relatorio_gerente_enviado, relatorio_gerente_data, custo_total_gerado, relatorio_custos_json';
       if (_chamadoId.isNotEmpty && !_chamadoId.startsWith('c-')) {
         chamadoRes = await client
             .from('chamados')
@@ -429,6 +463,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         final responsavelCloud = chamadoRes['responsavel_aceite_nome']?.toString();
         final tipoCloud = chamadoRes['tipo_atendimento']?.toString();
         final emailCloud = (chamadoRes['email_cliente'] ?? chamadoRes['cliente_email'])?.toString();
+        final telefoneCloud = chamadoRes['telefone']?.toString();
         final relatorioPdfCloud = chamadoRes['relatorio_pdf_url']?.toString();
         final relatorioVersaoCloud = (chamadoRes['relatorio_versao'] as num?)?.toInt() ?? 0;
         final assinaturaCloud = chamadoRes['assinatura_url']?.toString();
@@ -461,7 +496,10 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         if (servicoCloud != null && servicoCloud.trim().isNotEmpty) {
           _servicoExecutadoCtrl.text = servicoCloud.trim();
         }
-        if (responsavelCloud != null && responsavelCloud.trim().isNotEmpty) {
+        if (responsavelCloud != null &&
+            responsavelCloud.trim().isNotEmpty &&
+            _responsavelNomeCtrl.text.trim().isEmpty &&
+            (widget.isRevisao || widget.isEnvioGerente || relatorioVersaoCloud > 0 || _versaoRelatorioAtual > 0)) {
           _responsavelNomeCtrl.text = responsavelCloud.trim();
         }
         if (tipoCloud != null && tipoCloud.trim().isNotEmpty) {
@@ -469,6 +507,14 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         }
         if (emailCloud != null && emailCloud.trim().isNotEmpty) {
           _emailCliente = emailCloud.trim();
+          if (_emailRelatorioCtrl.text.trim().isEmpty) {
+            _emailRelatorioCtrl.text = _emailValido(emailCloud);
+          }
+        }
+        if (telefoneCloud != null &&
+            telefoneCloud.trim().isNotEmpty &&
+            _whatsappRelatorioCtrl.text.trim().isEmpty) {
+          _whatsappRelatorioCtrl.text = telefoneCloud.trim();
         }
       }
 
@@ -612,6 +658,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       if (_assinaturaSalvaBytes != null) 'assinatura_png_base64': base64Encode(_assinaturaSalvaBytes!),
       'servico_executado': _servicoExecutadoCtrl.text.trim(),
       'responsavel_nome': _responsavelNomeCtrl.text.trim(),
+      'email_relatorio': _emailRelatorioCtrl.text.trim(),
+      'whatsapp_relatorio': _whatsappRelatorioCtrl.text.trim(),
       'qtd_fotos': 0,
       'tem_video': false,
       'pending_sync': true,
@@ -633,11 +681,17 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         final client = Supabase.instance.client;
 
         // Atualiza chamado mantendo status atual (sem rebaixar finalizado durante revisão)
+        final emailRascunho = _emailValido(_emailRelatorioCtrl.text);
+        final whatsRascunho = _whatsappRelatorioCtrl.text.trim();
         final chamadoUpdate = <String, dynamic>{
           'servico_executado': _servicoExecutadoCtrl.text.trim(),
           'status': widget.isRevisao ? ChamadoStatus.finalizado : ChamadoStatus.emAtendimento,
           'tipo_atendimento': _tipoAtendimento,
-          'responsavel_aceite_nome': _responsavelNomeCtrl.text.trim(),
+          if (_responsavelNomeCtrl.text.trim().isNotEmpty)
+            'responsavel_aceite_nome': _responsavelNomeCtrl.text.trim(),
+          if (emailRascunho.isNotEmpty) 'email_cliente': emailRascunho,
+          if (emailRascunho.isNotEmpty) 'cliente_email': emailRascunho,
+          if (whatsRascunho.isNotEmpty) 'telefone': whatsRascunho,
           'updated_at': DateTime.now().toIso8601String(),
         };
 
@@ -738,6 +792,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
     _refeicaoCtrl.dispose();
     _servicoExecutadoCtrl.dispose();
     _responsavelNomeCtrl.dispose();
+    _emailRelatorioCtrl.dispose();
+    _whatsappRelatorioCtrl.dispose();
     super.dispose();
   }
 
@@ -765,11 +821,28 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
     if (_responsavelNomeCtrl.text.trim().isEmpty && !widget.isEnvioGerente) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Por favor, informe o nome legível do responsável.'),
+          content: Text('Por favor, informe o nome legível de quem está assinando o relatório.'),
           backgroundColor: Colors.redAccent,
         ),
       );
       return;
+    }
+
+    final String emailRawDigitado = _emailRelatorioCtrl.text.trim();
+    if (emailRawDigitado.isNotEmpty &&
+        (!emailRawDigitado.contains('@') || !emailRawDigitado.contains('.'))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('O e-mail informado para envio do PDF não é válido.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+    final String emailDigitado = _emailValido(emailRawDigitado);
+    final String whatsappDigitado = _whatsappRelatorioCtrl.text.trim();
+    if (emailDigitado.isNotEmpty) {
+      _emailCliente = emailDigitado;
     }
 
     setState(() {
@@ -907,6 +980,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       'assinatura_png_base64': base64Encode(assinaturaBytes),
       'servico_executado': _servicoExecutadoCtrl.text.trim(),
       'responsavel_nome': _responsavelNomeCtrl.text.trim(),
+      'email_relatorio': _emailRelatorioCtrl.text.trim(),
+      'whatsapp_relatorio': _whatsappRelatorioCtrl.text.trim(),
       'qtd_fotos': 0,
       'tem_video': false,
       'pending_sync': true,
@@ -1042,11 +1117,15 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       final String videoUrl = 'https://pmach.com.br/ats/video/$_numeroAts';
 
       // C. Gerar layout do relatório em PDF (preservando custos do gerente se já enviados)
+      final emailParaPdf = emailDigitado.isNotEmpty ? emailDigitado : _emailValido(_emailCliente);
+      final telefoneParaPdf = whatsappDigitado.isNotEmpty ? whatsappDigitado : widget.chamado?.telefone;
       final chamadoAtual = (widget.chamado != null)
           ? widget.chamado!.copyWith(
               tipoAtendimento: _tipoAtendimento,
               servicoExecutado: _servicoExecutadoCtrl.text.trim(),
               responsavelAceiteNome: _responsavelNomeCtrl.text.trim(),
+              emailCliente: emailParaPdf.isNotEmpty ? emailParaPdf : widget.chamado!.emailCliente,
+              telefone: telefoneParaPdf,
               relatorioVersao: novaVersao,
               relatorioGerenteEnviado: _relatorioGerenteEnviadoAtual,
               relatorioGerenteData: _relatorioGerenteDataAtual,
@@ -1059,6 +1138,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
               numeroAts: _numeroAts,
               razaoSocial: _razaoSocial,
               endereco: _endereco,
+              emailCliente: emailParaPdf.isNotEmpty ? emailParaPdf : null,
+              telefone: telefoneParaPdf,
               tipoAtendimento: _tipoAtendimento,
               modeloMaquina: _modeloMaquina,
               fabricante: _fabricante,
@@ -1131,6 +1212,9 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         'servico_executado': _servicoExecutadoCtrl.text.trim(),
         'termos_aceitos': true,
         'responsavel_aceite_nome': _responsavelNomeCtrl.text.trim(),
+        if (emailDigitado.isNotEmpty) 'email_cliente': emailDigitado,
+        if (emailDigitado.isNotEmpty) 'cliente_email': emailDigitado,
+        if (whatsappDigitado.isNotEmpty) 'telefone': whatsappDigitado,
         'aceite_data': DateTime.now().toIso8601String(),
         'updated_at': DateTime.now().toIso8601String(),
       };
@@ -1265,6 +1349,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         razaoSocial: _razaoSocial,
         endereco: _endereco,
         modeloMaquina: _modeloMaquina,
+        emailCliente: emailDigitado.isNotEmpty ? emailDigitado : null,
+        telefone: whatsappDigitado.isNotEmpty ? whatsappDigitado : null,
       );
 
       // I. Envio automático do relatório em PDF para o e-mail do cliente cadastrado
@@ -1272,16 +1358,11 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       String emailSuffix = '';
       bool emailAvisoLaranja = false;
       if (!widget.isEnvioGerente) {
-        final candidatoForm = _emailCliente.trim();
-        final candidatoChamado = (widget.chamado?.emailCliente ?? '').trim();
-        final emailClienteAtual =
-            (candidatoForm.isNotEmpty && candidatoForm != 'Não informado' && candidatoForm.contains('@'))
-                ? candidatoForm
-                : ((candidatoChamado.isNotEmpty &&
-                        candidatoChamado != 'Não informado' &&
-                        candidatoChamado.contains('@'))
-                    ? candidatoChamado
-                    : '');
+        final emailClienteAtual = emailDigitado.isNotEmpty
+            ? emailDigitado
+            : (_emailValido(_emailCliente).isNotEmpty
+                ? _emailValido(_emailCliente)
+                : _emailValido(widget.chamado?.emailCliente));
 
         if (pdfUrl == null || _chamadoId.isEmpty || _chamadoId.startsWith('c-')) {
           emailSuffix = ' (E-mail não enviado: relatório sem link PDF na nuvem)';
@@ -1346,6 +1427,67 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
           : (novaVersao > 1
               ? 'ATS Nº $_numeroAts atualizada para Finalizado v$novaVersao (versão anterior removida)!'
               : 'ATS Nº $_numeroAts salva como Finalizado v$novaVersao!');
+
+      final digitsWhats = whatsappDigitado.replaceAll(RegExp(r'\D'), '');
+      if (!widget.isEnvioGerente && pdfUrl != null && digitsWhats.length >= 10) {
+        final ddi = digitsWhats.startsWith('55') ? digitsWhats : '55$digitsWhats';
+        final responsavel = _responsavelNomeCtrl.text.trim();
+        final msgWhats =
+            'Olá${responsavel.isNotEmpty ? " $responsavel" : ""}! Segue o Relatório de Atendimento Técnico (ATS Nº $_numeroAts - V$novaVersao) da $_razaoSocial em PDF:\n$pdfUrl';
+        final whatsUri = Uri.parse(
+          'https://api.whatsapp.com/send?phone=$ddi&text=${Uri.encodeComponent(msgWhats)}',
+        );
+
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dlgCtx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Row(
+              children: [
+                const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 26),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Relatório Finalizado v$novaVersao',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            content: Text(
+              '$baseMsg$emailSuffix\n\nDeseja enviar o link do PDF agora para o WhatsApp cadastrado ($whatsappDigitado)?',
+              style: const TextStyle(fontSize: 13, height: 1.4, color: Color(0xFF334155)),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dlgCtx),
+                child: const Text('Concluir'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(dlgCtx);
+                  try {
+                    final ok = await launchUrl(whatsUri, mode: LaunchMode.externalApplication);
+                    if (!ok) {
+                      await launchUrl(whatsUri, mode: LaunchMode.platformDefault);
+                    }
+                  } catch (_) {}
+                },
+                icon: const Icon(Icons.chat, size: 17),
+                label: const Text('Enviar PDF no WhatsApp'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF25D366),
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        Navigator.pop(context, true);
+        return;
+      }
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2931,14 +3073,53 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
           TextFormField(
             controller: _responsavelNomeCtrl,
             decoration: InputDecoration(
-              labelText: 'Nome Legível do Responsável / Solicitante *',
-              hintText: 'Ex: Roberto Mendes (Gerente Industrial)',
+              labelText: 'Nome Legível de Quem Está Assinando o Relatório *',
+              hintText: 'Digite o nome de quem está assinando agora',
               filled: true,
               fillColor: const Color(0xFFF8FAFC),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             ),
             validator: (v) => (v == null || v.trim().isEmpty) ? 'Informe o nome do responsável' : null,
+          ),
+          const SizedBox(height: 12),
+
+          // E-mail para envio do PDF do relatório final
+          TextFormField(
+            controller: _emailRelatorioCtrl,
+            keyboardType: TextInputType.emailAddress,
+            decoration: InputDecoration(
+              labelText: 'E-mail para Receber o PDF do Relatório',
+              hintText: 'Ex: cliente@empresa.com.br',
+              prefixIcon: const Icon(Icons.email_outlined, size: 19, color: Color(0xFF0A369D)),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
+            validator: (v) {
+              final val = (v ?? '').trim();
+              if (val.isNotEmpty && (!val.contains('@') || !val.contains('.'))) {
+                return 'Informe um e-mail válido';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 12),
+
+          // WhatsApp para receber o PDF do relatório final
+          TextFormField(
+            controller: _whatsappRelatorioCtrl,
+            keyboardType: TextInputType.phone,
+            decoration: InputDecoration(
+              labelText: 'WhatsApp para Receber o PDF do Relatório',
+              hintText: 'Ex: (47) 99999-0000',
+              prefixIcon: const Icon(Icons.chat_outlined, size: 19, color: Color(0xFF16A34A)),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
           ),
         ],
       ),
