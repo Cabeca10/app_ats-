@@ -54,6 +54,30 @@ class OfflineStorageService {
     }
   }
 
+  /// Remove dados em cache ao encerrar sessão, preservando apenas itens com pending_sync = true
+  Future<void> limparCacheAoSair() async {
+    try {
+      final safeBox = boxOrNull;
+      if (safeBox == null) return;
+      final keysToDelete = <dynamic>[];
+      for (final key in safeBox.keys) {
+        if (key == _selectedRoleKey) continue;
+        final val = safeBox.get(key);
+        if (val is Map && val['pending_sync'] == true) {
+          continue;
+        }
+        keysToDelete.add(key);
+      }
+      if (keysToDelete.isNotEmpty) {
+        await safeBox.deleteAll(keysToDelete);
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[OfflineStorage] Erro ao limpar cache ao sair: $e');
+      }
+    }
+  }
+
   /// Salva ou atualiza um atendimento localmente com a flag de sincronização
   Future<void> salvarAtendimentoLocal({
     required String id,

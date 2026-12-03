@@ -216,7 +216,12 @@ class _AuthWrapperState extends State<AuthWrapper> {
           _session = data.session;
         });
       }
-      if (data.session?.user != null) {
+      if (data.event == AuthChangeEvent.signedOut) {
+        AppAuthState.currentUserRole = null;
+        ChamadosService.instance.chamadosNotifier.value = [];
+        TecnicosService.instance.tecnicosNotifier.value = [];
+        OfflineStorageService.instance.limparCacheAoSair();
+      } else if (data.session?.user != null) {
         _resolverPerfilAutomatico(data.session!.user);
         ChamadosService.instance.inicializarESincronizar();
       }
