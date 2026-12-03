@@ -751,6 +751,7 @@ class ChamadosService {
 
         if (chamado.tokenUrl.trim().isNotEmpty) {
           paths.add('assinaturas/assinatura_${chamado.tokenUrl}.png');
+          paths.add('pdfs/proposta_${chamado.tokenUrl}.pdf');
         }
         final cleanNumeroAts = chamado.numeroAts.trim().isNotEmpty
             ? chamado.numeroAts.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')

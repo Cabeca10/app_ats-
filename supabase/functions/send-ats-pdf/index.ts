@@ -376,8 +376,18 @@ Deno.serve(async (req: Request) => {
     }
 
     if (resendApiKey.length > 0) {
+      const resendFrom = emailFromOverride || (Deno.env.get("RESEND_FROM") ?? "").trim();
+      if (!resendFrom) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: "Remetente de e-mail não configurado no servidor (RESEND_FROM).",
+          },
+          500,
+        );
+      }
       const emailPayload: Record<string, unknown> = {
-        from: emailFromOverride || "Pmach ATS - Relatórios <atendimento@atsservicos.com.br>",
+        from: resendFrom,
         to: [emailDestino],
         subject: emailSubject,
         html: emailHtmlBody,

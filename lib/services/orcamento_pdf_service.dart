@@ -409,9 +409,12 @@ class OrcamentoPdfService {
     required String responsavelCargo,
   }) async {
     final client = Supabase.instance.client;
-    final sigPath = 'assinaturas/assinatura_${chamado.tokenUrl}.png';
-    final cleanNumeroAts = chamado.numeroAts.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final pdfPath = 'pdfs/proposta_$cleanNumeroAts.pdf';
+    final token = chamado.tokenUrl.trim();
+    if (token.isEmpty) {
+      throw Exception('Token do orçamento ausente.');
+    }
+    final sigPath = 'assinaturas/assinatura_$token.png';
+    final pdfPath = 'pdfs/proposta_$token.pdf';
 
     String? signatureUrl;
     String? pdfUrl;
@@ -431,35 +434,35 @@ class OrcamentoPdfService {
     }
 
     try {
-      // 1. Upload Assinatura
+      // 1. Upload Assinatura (sem sobrescrita anônima)
       await client.storage.from('orcamentos').uploadBinary(
         sigPath,
         signatureBytes,
-        fileOptions: const FileOptions(contentType: 'image/png', upsert: true),
+        fileOptions: const FileOptions(contentType: 'image/png', upsert: false),
       );
       signatureUrl = client.storage.from('orcamentos').getPublicUrl(sigPath);
 
-      // 2. Upload PDF
+      // 2. Upload PDF (vinculado ao token_url, sem sobrescrita anônima)
       await client.storage.from('orcamentos').uploadBinary(
         pdfPath,
         pdfBytes,
-        fileOptions: const FileOptions(contentType: 'application/pdf', upsert: true),
+        fileOptions: const FileOptions(contentType: 'application/pdf', upsert: false),
       );
       pdfUrl = client.storage.from('orcamentos').getPublicUrl(pdfPath);
     } catch (e) {
-      // Fallback gracioso caso storage offline no mock local
-      signatureUrl = 'https://storage.local/orcamentos/$sigPath';
-      pdfUrl = 'https://storage.local/orcamentos/$pdfPath';
+      throw Exception(
+        'Não foi possível salvar a assinatura e o PDF da proposta no servidor. Verifique sua conexão e tente novamente. ($e)',
+      );
     }
 
-    // 3. Atualiza o Chamado no Supabase para 'aprovado_pendente' com dados cadastrais preenchidos
+    // 3. Atualiza o Chamado no Supabase para 'aprovado_pendente' exclusivamente via RPC segura
     final agora = DateTime.now();
     bool atualizadoNoBanco = false;
     Object? erroBanco;
 
     try {
       final rpcRes = await client.rpc('aprovar_orcamento_por_token', params: {
-        'p_token': chamado.tokenUrl,
+        'p_token': token,
         'p_razao_social': chamado.razaoSocial,
         'p_cnpj': chamado.cnpj,
         'p_inscricao_estadual': chamado.inscricaoEstadual,
@@ -479,72 +482,13 @@ class OrcamentoPdfService {
     } catch (rpcErr) {
       erroBanco = rpcErr;
       if (kDebugMode) {
-        debugPrint('[OrcamentoPdfService] RPC aprovar_orcamento_por_token falhou, tentando update direto: $rpcErr');
-      }
-    }
-
-    if (!atualizadoNoBanco) {
-      final updatePayload = <String, dynamic>{
-        'status': ChamadoStatus.aprovadoPendente,
-        'razao_social': chamado.razaoSocial,
-        'cnpj': chamado.cnpj,
-        'inscricao_estadual': chamado.inscricaoEstadual,
-        'endereco': chamado.endereco,
-        'telefone': chamado.telefone,
-        'cidade': chamado.cidade,
-        'fabricante': chamado.fabricante,
-        'modelo_maquina': chamado.modeloMaquina,
-        'numero_serie': chamado.numeroSerie,
-        'defeito_relatado': chamado.defeitoRelatado,
-        'termos_aceitos': true,
-        'aceite_data': agora.toIso8601String(),
-        'responsavel_aceite_nome': responsavelNome,
-        'responsavel_aceite_cargo': responsavelCargo,
-        'assinatura_url': signatureUrl,
-        'orcamento_pdf_url': pdfUrl,
-        'pdf_url': pdfUrl,
-        'updated_at': agora.toIso8601String(),
-      };
-      try {
-        final updated = await client
-            .from('chamados')
-            .update(updatePayload)
-            .eq('token_url', chamado.tokenUrl)
-            .select('id')
-            .maybeSingle();
-        if (updated != null) {
-          atualizadoNoBanco = true;
-          erroBanco = null;
-        }
-      } catch (directErr) {
-        erroBanco = directErr;
-        if (kDebugMode) {
-          debugPrint('[OrcamentoPdfService] Erro no update direto de aprovação, tentando sem pdf_url: $directErr');
-        }
-        try {
-          updatePayload.remove('pdf_url');
-          final updated = await client
-              .from('chamados')
-              .update(updatePayload)
-              .eq('token_url', chamado.tokenUrl)
-              .select('id')
-              .maybeSingle();
-          if (updated != null) {
-            atualizadoNoBanco = true;
-            erroBanco = null;
-          }
-        } catch (retryErr) {
-          erroBanco = retryErr;
-          if (kDebugMode) {
-            debugPrint('[OrcamentoPdfService] Erro no retry do update: $retryErr');
-          }
-        }
+        debugPrint('[OrcamentoPdfService] RPC aprovar_orcamento_por_token falhou: $rpcErr');
       }
     }
 
     if (!atualizadoNoBanco) {
       throw Exception(
-        'Não foi possível confirmar a aprovação no servidor${erroBanco != null ? ": $erroBanco" : " (orçamento não encontrado no banco)"}. Tente novamente.',
+        'Não foi possível confirmar a aprovação no servidor${erroBanco != null ? ": $erroBanco" : " (orçamento já aprovado ou não encontrado)"}. Tente novamente.',
       );
     }
 
@@ -561,19 +505,12 @@ class OrcamentoPdfService {
     );
     await ChamadosService.instance.atualizarChamado(chamadoAtualizado);
 
-    // 4. Disparo da Supabase Edge Function para envio dos e-mails
+    // 4. Disparo da Supabase Edge Function enviando apenas o token
     try {
       await client.functions.invoke(
         'send-orcamento-email',
         body: {
-          'chamadoId': chamado.id,
-          'numeroAts': chamado.numeroAts,
-          'tokenUrl': chamado.tokenUrl,
-          'pdfUrl': pdfUrl,
-          'razaoSocial': chamado.razaoSocial,
-          'clienteEmail': chamado.clienteEmail ?? 'cliente@empresa.com.br',
-          'managerEmail': 'gerente@atsservicos.com.br',
-          'responsavelNome': responsavelNome,
+          'token': token,
         },
       );
     } catch (_) {

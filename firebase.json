@@ -31,11 +31,19 @@
           },
           {
             "key": "Referrer-Policy",
-            "value": "strict-origin-when-cross-origin"
+            "value": "no-referrer"
+          },
+          {
+            "key": "Strict-Transport-Security",
+            "value": "max-age=31536000; includeSubDomains"
           },
           {
             "key": "Permissions-Policy",
             "value": "camera=(self), microphone=(), geolocation=()"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://wdjoemplqzryixixosvh.supabase.co; media-src 'self' blob: https://wdjoemplqzryixixosvh.supabase.co; connect-src 'self' blob: data: https://wdjoemplqzryixixosvh.supabase.co wss://wdjoemplqzryixixosvh.supabase.co https://www.gstatic.com https://fonts.gstatic.com; worker-src 'self' blob:;"
           }
         ]
       }

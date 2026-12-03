@@ -2638,7 +2638,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                           controller: senhaCtrl,
                           obscureText: obscureSenha,
                           decoration: InputDecoration(
-                            labelText: 'Senha inicial * (mín. 6 caracteres)',
+                            labelText: 'Senha inicial * (mín. 10 caracteres)',
                             hintText: 'Digite uma senha para o primeiro acesso',
                             prefixIcon: const Icon(Icons.lock_outline),
                             suffixIcon: IconButton(
@@ -2650,7 +2650,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                           ),
                           validator: (v) {
                             if (v == null || v.trim().isEmpty) return 'Informe uma senha inicial';
-                            if (v.trim().length < 6) return 'A senha deve ter pelo menos 6 caracteres';
+                            if (v.trim().length < 10) return 'A senha deve ter pelo menos 10 caracteres';
                             return null;
                           },
                         ),
@@ -2878,8 +2878,8 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                         isDense: true,
                       ),
                       validator: (v) {
-                        if (v != null && v.trim().isNotEmpty && v.trim().length < 6) {
-                          return 'A nova senha deve ter pelo menos 6 caracteres';
+                        if (v != null && v.trim().isNotEmpty && v.trim().length < 10) {
+                          return 'A nova senha deve ter pelo menos 10 caracteres';
                         }
                         return null;
                       },

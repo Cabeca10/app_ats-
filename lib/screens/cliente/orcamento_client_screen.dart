@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 import 'package:signature/signature.dart';
@@ -83,7 +84,7 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
     try {
       Map<String, dynamic>? data;
 
-      // 1. Consulta primária segura via RPC SECURITY DEFINER (funciona mesmo para cliente anônimo)
+      // Consulta segura via RPC SECURITY DEFINER (funciona para cliente anônimo)
       try {
         final rpcRes = await Supabase.instance.client
             .rpc('obter_orcamento_por_token', params: {'p_token': widget.token});
@@ -93,24 +94,6 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
       } catch (rpcErr) {
         if (kDebugMode) {
           debugPrint('[OrcamentoClientScreen] RPC obter_orcamento_por_token falhou: $rpcErr');
-        }
-      }
-
-      // 2. Fallback para consulta direta caso a RPC retorne nulo ou não esteja disponível
-      if (data == null) {
-        try {
-          final response = await Supabase.instance.client
-              .from('chamados')
-              .select()
-              .eq('token_url', widget.token)
-              .maybeSingle();
-          if (response != null) {
-            data = Map<String, dynamic>.from(response);
-          }
-        } catch (directErr) {
-          if (kDebugMode) {
-            debugPrint('[OrcamentoClientScreen] Consulta direta por token_url falhou: $directErr');
-          }
         }
       }
 
@@ -1164,15 +1147,11 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
 
       Uint8List? pdfBytes;
       final pdfUrl = _chamado!.orcamentoPdfUrl;
-      if (pdfUrl != null && pdfUrl.isNotEmpty) {
+      if (pdfUrl != null && pdfUrl.startsWith('https://')) {
         try {
-          String path = pdfUrl;
-          if (path.contains('/orcamentos/')) {
-            path = path.split('/orcamentos/').last;
-          }
-          final downloaded = await Supabase.instance.client.storage.from('orcamentos').download(path);
-          if (downloaded.isNotEmpty) {
-            pdfBytes = downloaded;
+          final data = await NetworkAssetBundle(Uri.parse(pdfUrl)).load(pdfUrl);
+          if (data.lengthInBytes > 0) {
+            pdfBytes = data.buffer.asUint8List();
           }
         } catch (e) {
           debugPrint('[OrcamentoClient] Erro ao baixar PDF do storage: $e');
@@ -1187,15 +1166,12 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
           78, 68, 174, 66, 96, 130
         ]);
 
-        if (_chamado!.assinaturaUrl != null && _chamado!.assinaturaUrl!.isNotEmpty) {
+        final sigUrl = _chamado!.assinaturaUrl;
+        if (sigUrl != null && sigUrl.startsWith('https://')) {
           try {
-            String path = _chamado!.assinaturaUrl!;
-            if (path.contains('/orcamentos/')) {
-              path = path.split('/orcamentos/').last;
-            }
-            final downloadedSig = await Supabase.instance.client.storage.from('orcamentos').download(path);
-            if (downloadedSig.isNotEmpty) {
-              sigBytes = downloadedSig;
+            final sigData = await NetworkAssetBundle(Uri.parse(sigUrl)).load(sigUrl);
+            if (sigData.lengthInBytes > 0) {
+              sigBytes = sigData.buffer.asUint8List();
             }
           } catch (_) {}
         }

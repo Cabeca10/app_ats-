@@ -87,7 +87,7 @@ serve(async (req: Request) => {
 
       if (!nome) return jsonResponse({ error: "Nome do técnico é obrigatório." }, 400);
       if (!email || !email.includes("@")) return jsonResponse({ error: "E-mail válido é obrigatório." }, 400);
-      if (password.length < 6) return jsonResponse({ error: "A senha inicial deve ter pelo menos 6 caracteres." }, 400);
+      if (password.length < 10) return jsonResponse({ error: "A senha inicial deve ter pelo menos 10 caracteres." }, 400);
       if (!telefone) return jsonResponse({ error: "Telefone de contato é obrigatório." }, 400);
 
       const { data: createdAuth, error: createAuthError } = await supabaseAdmin.auth.admin.createUser({
@@ -146,8 +146,25 @@ serve(async (req: Request) => {
 
       if (!id) return jsonResponse({ error: "ID do técnico é obrigatório." }, 400);
       if (!nome) return jsonResponse({ error: "Nome do técnico é obrigatório." }, 400);
-      if (password && password.length < 6) {
-        return jsonResponse({ error: "A nova senha deve ter pelo menos 6 caracteres." }, 400);
+      if (password && password.length < 10) {
+        return jsonResponse({ error: "A nova senha deve ter pelo menos 10 caracteres." }, 400);
+      }
+
+      const { data: targetUser, error: targetErr } = await supabaseAdmin
+        .from("usuarios")
+        .select("id, role, perfil")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (targetErr) {
+        return jsonResponse({ error: `Erro ao verificar perfil alvo: ${targetErr.message}` }, 400);
+      }
+      if (!targetUser) {
+        return jsonResponse({ error: "Técnico não encontrado." }, 404);
+      }
+      const targetRole = String(targetUser.role || targetUser.perfil || "").trim().toLowerCase();
+      if (targetRole !== "tecnico") {
+        return jsonResponse({ error: "Apenas contas com perfil de técnico podem ser alteradas por esta função." }, 403);
       }
 
       const updateAuthPayload: Record<string, unknown> = {
@@ -190,6 +207,23 @@ serve(async (req: Request) => {
       if (!id) return jsonResponse({ error: "ID do técnico é obrigatório." }, 400);
       if (id === authData.user.id) {
         return jsonResponse({ error: "Você não pode excluir sua própria conta de acesso." }, 400);
+      }
+
+      const { data: targetUser, error: targetErr } = await supabaseAdmin
+        .from("usuarios")
+        .select("id, role, perfil")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (targetErr) {
+        return jsonResponse({ error: `Erro ao verificar perfil alvo: ${targetErr.message}` }, 400);
+      }
+      if (!targetUser) {
+        return jsonResponse({ error: "Técnico não encontrado." }, 404);
+      }
+      const targetRole = String(targetUser.role || targetUser.perfil || "").trim().toLowerCase();
+      if (targetRole !== "tecnico") {
+        return jsonResponse({ error: "Apenas contas com perfil de técnico podem ser excluídas por esta função." }, 403);
       }
 
       const { error: delRowErr } = await supabaseAdmin.from("usuarios").delete().eq("id", id);

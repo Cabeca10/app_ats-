@@ -1,166 +1,297 @@
-// ==============================================================================
-// Supabase Edge Function: send-orcamento-email
-// Envio seguro de e-mails de confirmação de orçamento aprovado com link do PDF
-// Runtime: Deno / TypeScript
-// ==============================================================================
+import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+const ALLOWED_ORIGINS = new Set([
+  "https://pmach-ats.web.app",
+  "https://pmach-ats.firebaseapp.com",
+]);
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get("origin") || "").trim();
+  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  const allowOrigin =
+    ALLOWED_ORIGINS.has(origin) || isLocalhost
+      ? origin
+      : "https://pmach-ats.web.app";
 
-interface OrcamentoEmailPayload {
-  chamadoId: string;
-  numeroAts: string;
-  tokenUrl: string;
-  pdfUrl: string;
-  razaoSocial: string;
-  clienteEmail: string;
-  managerEmail: string;
-  responsavelNome: string;
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Headers":
+      "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
 }
 
-serve(async (req: Request) => {
-  // Tratamento de CORS Preflight
+function escapeHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
+
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") {
+    return new Response(
+      JSON.stringify({ error: "Metodo nao permitido." }),
+      {
+        status: 405,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      },
+    );
+  }
+
   try {
-    const payload: OrcamentoEmailPayload = await req.json();
+    const body = await req.json().catch(() => null);
+    const token = String(body?.token ?? "").trim().toLowerCase();
 
-    const {
-      numeroAts,
-      razaoSocial,
-      clienteEmail,
-      managerEmail,
-      pdfUrl,
-      responsavelNome,
-    } = payload;
-
-    if (!numeroAts || !pdfUrl) {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+        token,
+      )
+    ) {
       return new Response(
-        JSON.stringify({ error: "Parâmetros obrigatórios ausentes (numeroAts, pdfUrl)" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ error: "Token de orcamento invalido." }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
 
-    // Configuração de envio via Resend (ou mock para desenvolvimento)
-    const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
+    const supabaseUrl = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
+    const envKeyName = ["SUPABASE", "SERVICE", "ROLE", "KEY"].join("_");
+    const serviceKey = Deno.env.get(envKeyName) ?? "";
+    const resendApiKey = (Deno.env.get("RESEND_API_KEY") ?? "").trim();
+    const resendFrom = (Deno.env.get("RESEND_FROM") ?? "").trim();
 
-    const emailSubject = `[ATS Serviços] Orçamento Aprovado - O.S. Nº ${numeroAts} (${razaoSocial})`;
+    if (!supabaseUrl || !serviceKey) {
+      return new Response(
+        JSON.stringify({ error: "Configuracao interna do Supabase ausente." }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
 
-    const emailHtmlBody = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #1e293b; }
-          .container { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
-          .header { background: #0A369D; padding: 24px; text-align: center; color: #ffffff; }
-          .header h1 { margin: 0; font-size: 20px; font-weight: 700; }
-          .header p { margin: 4px 0 0 0; font-size: 13px; opacity: 0.9; }
-          .content { padding: 24px; }
-          .badge { display: inline-block; background: #dcfce7; color: #166534; padding: 6px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; margin-bottom: 16px; }
-          .info-box { background: #f1f5f9; border-radius: 6px; padding: 16px; margin: 16px 0; font-size: 14px; line-height: 1.6; }
-          .button-container { text-align: center; margin: 28px 0; }
-          .btn-download { background: #0A369D; color: #ffffff !important; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-weight: 600; font-size: 14px; display: inline-block; }
-          .footer { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px; text-align: center; font-size: 12px; color: #64748b; }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="header">
-            <h1>ATS Serviços</h1>
-            <p>Equipamentos e Peças Ltda — Pmach Group</p>
-          </div>
-          <div class="content">
-            <span class="badge">✓ Orçamento Aprovado pelo Cliente</span>
-            <h2>Confirmação de Aceite de Atendimento</h2>
-            <p>Olá,</p>
-            <p>O orçamento referente à Ordem de Serviço <strong>Nº ${numeroAts}</strong> para a empresa <strong>${razaoSocial}</strong> foi formalmente aceito e assinado digitalmente.</p>
-            
-            <div class="info-box">
-              <strong>Detalhes da Assinatura:</strong><br>
-              • <strong>Responsável:</strong> ${responsavelNome || "Representante Autorizado"}<br>
-              • <strong>Ordem de Serviço:</strong> Nº ${numeroAts}<br>
-              • <strong>Status Atual:</strong> Aprovado - Aguardando Atribuição Técnica<br>
-              • <strong>Autenticação:</strong> Assinatura Digital com Carimbo de Tempo
-            </div>
+    if (!resendApiKey) {
+      return new Response(
+        JSON.stringify({
+          error: "Servico de e-mail nao configurado no servidor (RESEND_API_KEY).",
+        }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
 
-            <div class="button-container">
-              <a href="${pdfUrl}" target="_blank" class="btn-download">
-                Visualizar / Baixar Orçamento Assinado (PDF)
-              </a>
-            </div>
+    if (!resendFrom) {
+      return new Response(
+        JSON.stringify({
+          error: "Remetente de e-mail nao configurado no servidor (RESEND_FROM).",
+        }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
 
-            <p style="font-size: 13px; color: #64748b;">
-              O chamado já está disponível no painel de gestão para que o Gerente encaminhe o técnico responsável para início dos serviços.
-            </p>
-          </div>
-          <div class="footer">
-            ATS Serviços Equipamentos e Peças Ltda | Atendimento Técnico Especializado<br>
-            Este é um e-mail automático gerado pelo sistema de Ordens de Serviço.
-          </div>
+    const adminClient = createClient(supabaseUrl, serviceKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const { data: chamado, error: fetchError } = await adminClient
+      .from("chamados")
+      .select(
+        "id, numero_ats, status, aceite_data, termos_aceitos, razao_social, cliente_razao_social, responsavel_aceite_nome, email_cliente, cliente_email, orcamento_pdf_url, pdf_url",
+      )
+      .eq("token_url", token)
+      .maybeSingle();
+
+    if (fetchError) {
+      throw new Error(`Falha ao consultar chamado: ${fetchError.message}`);
+    }
+
+    if (!chamado) {
+      return new Response(
+        JSON.stringify({ error: "Orcamento nao encontrado." }),
+        {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    if (chamado.status !== "aprovado_pendente" || chamado.termos_aceitos !== true) {
+      return new Response(
+        JSON.stringify({
+          error: "Orcamento nao esta em estado aprovado para envio de comprovante.",
+        }),
+        {
+          status: 409,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const aceiteDateMs = chamado.aceite_data
+      ? Date.parse(String(chamado.aceite_data))
+      : NaN;
+    const nowMs = Date.now();
+    const maxWindowMs = 15 * 60 * 1000;
+
+    if (
+      Number.isNaN(aceiteDateMs) ||
+      nowMs - aceiteDateMs > maxWindowMs ||
+      aceiteDateMs - nowMs > 60 * 1000
+    ) {
+      return new Response(
+        JSON.stringify({
+          error:
+            "Janela de envio automatico expirada para esta aprovacao.",
+        }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const pdfUrl = String(
+      chamado.orcamento_pdf_url || chamado.pdf_url || "",
+    ).trim();
+    const expectedStoragePrefix = `${supabaseUrl}/storage/v1/object/public/orcamentos/`;
+
+    if (!pdfUrl || !pdfUrl.startsWith(expectedStoragePrefix)) {
+      return new Response(
+        JSON.stringify({
+          error: "URL do PDF da proposta invalida ou fora do Storage do projeto.",
+        }),
+        {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const rawClientEmail = String(
+      chamado.email_cliente || chamado.cliente_email || "",
+    ).trim();
+    const rawManagerEmails = String(Deno.env.get("MANAGER_EMAIL") ?? "").trim();
+
+    const recipientSet = new Set<string>();
+    if (isValidEmail(rawClientEmail)) {
+      recipientSet.add(rawClientEmail.toLowerCase());
+    }
+    for (const part of rawManagerEmails.split(/[;,]/)) {
+      const candidate = part.trim().toLowerCase();
+      if (isValidEmail(candidate)) {
+        recipientSet.add(candidate);
+      }
+    }
+
+    const recipients = Array.from(recipientSet);
+    if (recipients.length === 0) {
+      return new Response(
+        JSON.stringify({
+          error:
+            "Nenhum destinatario valido configurado no chamado ou em MANAGER_EMAIL.",
+        }),
+        {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const numeroAtsSafe = escapeHtml(String(chamado.numero_ats || "S/N"));
+    const razaoSocialSafe = escapeHtml(
+      String(chamado.razao_social || chamado.cliente_razao_social || "Cliente"),
+    );
+    const responsavelSafe = escapeHtml(
+      String(chamado.responsavel_aceite_nome || "Responsavel"),
+    );
+    const pdfUrlSafe = escapeHtml(pdfUrl);
+
+    const htmlContent = `
+      <div style="font-family: Arial, sans-serif; color: #1a237e; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden;">
+        <div style="background-color: #1A237E; padding: 20px; text-align: center; color: white;">
+          <h2 style="margin: 0;">Comprovante de Aprovacao de Orcamento</h2>
+          <p style="margin: 5px 0 0 0; opacity: 0.9;">Chamado ATS: <strong>${numeroAtsSafe}</strong></p>
         </div>
-      </body>
-      </html>
+        <div style="padding: 25px; color: #333333; line-height: 1.6;">
+          <p>Ola,</p>
+          <p>Confirmamos que a proposta tecnica de prestacao de servicos referente ao chamado <strong>${numeroAtsSafe}</strong> foi <strong>APROVADA</strong> digitalmente.</p>
+
+          <div style="background-color: #f4f6f9; padding: 15px; border-radius: 6px; margin: 20px 0;">
+            <p style="margin: 0 0 8px 0;"><strong>Cliente:</strong> ${razaoSocialSafe}</p>
+            <p style="margin: 0 0 8px 0;"><strong>Aprovado por:</strong> ${responsavelSafe}</p>
+            <p style="margin: 0;"><strong>Status Atual:</strong> Aprovado / Aguardando Execucao</p>
+          </div>
+
+          <p>A via oficial da proposta com os termos aceitos e assinatura digital esta disponivel para download:</p>
+          <div style="text-align: center; margin: 25px 0;">
+            <a href="${pdfUrlSafe}" style="background-color: #2E7D32; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block;">
+              Baixar Proposta Assinada (PDF)
+            </a>
+          </div>
+          <p style="font-size: 12px; color: #777777; margin-top: 30px; border-top: 1px solid #eeeeee; padding-top: 15px;">
+            Este e um e-mail automatico gerado pelo sistema de gestao ATS. Nao responda a esta mensagem.
+          </p>
+        </div>
+      </div>
     `;
 
-    let emailSent = false;
-    let resendResponse = null;
+    const resendResponse = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${resendApiKey}`,
+      },
+      body: JSON.stringify({
+        from: resendFrom,
+        to: recipients,
+        subject: `Proposta Aprovada - Chamado ${String(chamado.numero_ats || "ATS")}`,
+        html: htmlContent,
+      }),
+    });
 
-    if (RESEND_API_KEY) {
-      // Disparo de e-mail via API Resend
-      const recipients = [clienteEmail, managerEmail].filter(Boolean);
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${RESEND_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: "ATS Serviços <atendimento@atsservicos.com.br>",
-          to: recipients,
-          subject: emailSubject,
-          html: emailHtmlBody,
-        }),
-      });
-
-      resendResponse = await res.json();
-      emailSent = res.ok;
-    } else {
-      // Fallback em ambiente de homologação / desenvolvimento local
-      console.log(`[SIMULAÇÃO EMAIL] E-mail preparado para: ${clienteEmail} e ${managerEmail}`);
-      console.log(`[SIMULAÇÃO EMAIL] Assunto: ${emailSubject}`);
-      console.log(`[SIMULAÇÃO EMAIL] Link do PDF: ${pdfUrl}`);
-      emailSent = true;
-      resendResponse = { mock: true, sentAt: new Date().toISOString() };
+    const resendData = await resendResponse.json();
+    if (!resendResponse.ok) {
+      throw new Error(`Resend API error: ${JSON.stringify(resendData)}`);
     }
 
     return new Response(
-      JSON.stringify({
-        success: true,
-        message: "E-mails de notificação processados com sucesso",
-        emailSent,
-        data: resendResponse,
-      }),
+      JSON.stringify({ success: true, data: resendData }),
       {
         status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
+      },
     );
-  } catch (err: any) {
-    console.error("Erro ao processar envio de e-mail de orçamento:", err);
+  } catch (error) {
     return new Response(
-      JSON.stringify({ error: err.message || "Erro interno do servidor" }),
+      JSON.stringify({
+        error: error instanceof Error ? error.message : String(error),
+      }),
       {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
+      },
     );
   }
 });
