@@ -97,7 +97,11 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
         }
       }
 
-      if (data != null) {
+      if (data != null && data['token_expirado'] == true) {
+        _chamado = null;
+        _erroCarregamento =
+            'Este link de orçamento expirou (prazo de 30 dias). Solicite um novo link ao atendimento.';
+      } else if (data != null) {
         _chamado = Chamado.fromMap(data);
       } else {
         final local = ChamadosService.instance.obterChamadoPorToken(widget.token);

@@ -6,6 +6,7 @@ import 'screens/auth/login_screen.dart';
 import 'screens/tecnico/tecnico_dashboard.dart';
 import 'screens/gerente/gerente_dashboard.dart';
 import 'screens/cliente/orcamento_client_screen.dart';
+import 'services/auth_security_service.dart';
 import 'services/offline_storage_service.dart';
 import 'services/orientation_service.dart';
 import 'services/chamados_service.dart';
@@ -202,6 +203,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
   @override
   void initState() {
     super.initState();
+    AuthSecurityService.registrarResetRoleCallback(() {
+      AppAuthState.currentUserRole = null;
+    });
     _session = Supabase.instance.client.auth.currentSession;
     if (_session?.user != null) {
       _inicializarSessao(_session!.user);
@@ -258,23 +262,20 @@ class _AuthWrapperState extends State<AuthWrapper> {
         } else {
           role = (row['role'] ?? row['perfil'])?.toString();
         }
+      } else {
+        contaDesativada = true;
       }
-    } catch (_) {}
+    } catch (e) {
+      await AuthSecurityService.tratarErroSessao(e);
+    }
 
     if (contaDesativada) {
-      AppAuthState.currentUserRole = null;
-      await Supabase.instance.client.auth.signOut();
+      await AuthSecurityService.executarRemoteWipe();
       return;
     }
 
-    if (role == null || role.isEmpty) {
-      // Nunca utiliza userMetadata para autorização (editável pelo usuário no JWT)
-      role = user.appMetadata['role']?.toString();
-    }
-
     if ((role == null || role.isEmpty) && consultaServidorOk) {
-      AppAuthState.currentUserRole = null;
-      await Supabase.instance.client.auth.signOut();
+      await AuthSecurityService.executarRemoteWipe();
       return;
     }
 

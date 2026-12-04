@@ -4,7 +4,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../models/chamado.dart';
 import '../utils/url_helper.dart';
+import 'auth_security_service.dart';
 import 'offline_storage_service.dart';
+import 'storage_url_helper.dart';
 
 /// Serviço compartilhado para gerenciamento de chamados e sincronização entre Gerente e Técnico
 class ChamadosService {
@@ -68,6 +70,7 @@ class ChamadosService {
     try {
       await inicializarESincronizar();
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao recarregar chamados: $e\n$stack');
       }
@@ -99,6 +102,7 @@ class ChamadosService {
         debugPrint('[ChamadosService] Memória e armazenamento limpos com sucesso.');
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro geral em limparTudo: $e\n$stack');
       }
@@ -157,6 +161,7 @@ class ChamadosService {
       }
       syncErrorNotifier.value = null;
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Aviso ao sincronizar com Supabase: $e');
         debugPrint(stack.toString());
@@ -224,6 +229,7 @@ class ChamadosService {
         return Chamado.fromMap(Map<String, dynamic>.from(response));
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao buscar chamado por token: $e\n$stack');
       }
@@ -255,6 +261,7 @@ class ChamadosService {
       remotoAtualizado = true;
       syncErrorNotifier.value = null;
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atribuir técnico no Supabase: $e\n$stack');
       }
@@ -280,6 +287,7 @@ class ChamadosService {
         return true;
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atualizar memória em atribuirTecnico: $e\n$stack');
       }
@@ -299,6 +307,7 @@ class ChamadosService {
       remotoAtualizado = true;
       syncErrorNotifier.value = null;
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atualizar chamado no Supabase: $e\n$stack');
       }
@@ -317,6 +326,7 @@ class ChamadosService {
         return true;
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atualizar memória em atualizarChamado: $e\n$stack');
       }
@@ -342,6 +352,7 @@ class ChamadosService {
       remotoAtualizado = true;
       syncErrorNotifier.value = null;
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao registrar envio do link no Supabase: $e\n$stack');
       }
@@ -364,6 +375,7 @@ class ChamadosService {
         return true;
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atualizar memória em registrarEnvioLink: $e\n$stack');
       }
@@ -461,6 +473,7 @@ class ChamadosService {
             'Proposta NÃO salva no Supabase ($ultimoErro). Execute a migração SQL no Supabase antes de enviar o link.';
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao persistir novo chamado no Supabase: $e');
         debugPrint(stack.toString());
@@ -475,6 +488,7 @@ class ChamadosService {
       lista.insert(0, novo);
       chamadosNotifier.value = lista;
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atualizar lista reativa local: $e\n$stack');
       }
@@ -577,6 +591,7 @@ class ChamadosService {
       remotoSucesso = true;
       syncErrorNotifier.value = null;
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Aviso ao sincronizar finalização no Supabase: $e\n$stack');
       }
@@ -626,6 +641,7 @@ class ChamadosService {
         return true;
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atualizar memória em finalizarChamado: $e\n$stack');
       }
@@ -675,6 +691,7 @@ class ChamadosService {
       remotoSucesso = true;
       syncErrorNotifier.value = null;
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao registrar Relatório p/ Gerente no Supabase: $e\n$stack');
       }
@@ -708,6 +725,7 @@ class ChamadosService {
         return true;
       }
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[ChamadosService] Erro ao atualizar memória em registrarRelatorioGerente: $e\n$stack');
       }
@@ -742,6 +760,13 @@ class ChamadosService {
         final paths = <String>{};
         final pdfStoragePath = _extrairStoragePathOrcamentos(chamado.orcamentoPdfUrl);
         if (pdfStoragePath != null) paths.add(pdfStoragePath);
+
+        final relatorioPrivPath = StorageUrlHelper.extractPrivatePath(chamado.relatorioPdfUrl);
+        if (relatorioPrivPath != null) {
+          try {
+            await client.storage.from(StorageUrlHelper.privateBucket).remove([relatorioPrivPath]);
+          } catch (_) {}
+        }
 
         final relatorioStoragePath = _extrairStoragePathOrcamentos(chamado.relatorioPdfUrl);
         if (relatorioStoragePath != null) paths.add(relatorioStoragePath);

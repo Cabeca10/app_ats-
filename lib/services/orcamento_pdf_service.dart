@@ -433,22 +433,45 @@ class OrcamentoPdfService {
       throw Exception('Upload rejeitado: Assinatura deve ser PNG válido e arquivos SVG são proibidos.');
     }
 
-    try {
-      // 1. Upload Assinatura (sem sobrescrita anônima)
-      await client.storage.from('orcamentos').uploadBinary(
-        sigPath,
-        signatureBytes,
-        fileOptions: const FileOptions(contentType: 'image/png', upsert: false),
-      );
-      signatureUrl = client.storage.from('orcamentos').getPublicUrl(sigPath);
+    Future<String> uploadComRetrySeguro({
+      required String path,
+      required Uint8List bytes,
+      required String contentType,
+    }) async {
+      try {
+        await client.storage.from('orcamentos').uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(contentType: contentType, upsert: false),
+        );
+        return client.storage.from('orcamentos').getPublicUrl(path);
+      } on StorageException catch (storageErr) {
+        final msg = storageErr.message.toLowerCase();
+        final isDuplicate = storageErr.statusCode == '409' ||
+            msg.contains('already exists') ||
+            msg.contains('duplicate');
+        if (isDuplicate) {
+          // Arquivo já enviado anteriormente para este mesmo token_url: reaproveita URL com segurança
+          return client.storage.from('orcamentos').getPublicUrl(path);
+        }
+        rethrow;
+      }
+    }
 
-      // 2. Upload PDF (vinculado ao token_url, sem sobrescrita anônima)
-      await client.storage.from('orcamentos').uploadBinary(
-        pdfPath,
-        pdfBytes,
-        fileOptions: const FileOptions(contentType: 'application/pdf', upsert: false),
+    try {
+      // 1. Upload Assinatura (sem sobrescrita anônima; tolerante a retry do mesmo token)
+      signatureUrl = await uploadComRetrySeguro(
+        path: sigPath,
+        bytes: signatureBytes,
+        contentType: 'image/png',
       );
-      pdfUrl = client.storage.from('orcamentos').getPublicUrl(pdfPath);
+
+      // 2. Upload PDF (vinculado ao token_url; tolerante a retry do mesmo token)
+      pdfUrl = await uploadComRetrySeguro(
+        path: pdfPath,
+        bytes: pdfBytes,
+        contentType: 'application/pdf',
+      );
     } catch (e) {
       throw Exception(
         'Não foi possível salvar a assinatura e o PDF da proposta no servidor. Verifique sua conexão e tente novamente. ($e)',

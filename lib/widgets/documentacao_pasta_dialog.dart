@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/ats_documentacao.dart';
 import '../models/chamado.dart';
 import '../services/ats_documentacao_service.dart';
+import '../services/storage_url_helper.dart';
 
 /// Visualizador em formato Pasta Técnica (estilo OneNote) para o Gerente consultar
 /// as fotos, anotações por foto, notas gerais e relatórios de um chamado.
@@ -55,7 +56,9 @@ class _DocumentacaoPastaDialogState extends State<DocumentacaoPastaDialog> {
 
   Future<void> _abrirImagemNovaAba(String url) async {
     try {
-      final uri = Uri.parse(url);
+      final resolvedUrl = await StorageUrlHelper.resolverUrlAssinada(url);
+      if (resolvedUrl == null || resolvedUrl.isEmpty) return;
+      final uri = Uri.parse(resolvedUrl);
       var launched = await launchUrl(
         uri,
         webOnlyWindowName: '_blank',
@@ -69,6 +72,36 @@ class _DocumentacaoPastaDialogState extends State<DocumentacaoPastaDialog> {
         );
       }
     } catch (_) {}
+  }
+
+  Widget _buildResolvedImage(
+    String rawUrl, {
+    BoxFit fit = BoxFit.contain,
+    Widget Function(BuildContext, Widget, ImageChunkEvent?)? loadingBuilder,
+    Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
+  }) {
+    return FutureBuilder<String?>(
+      future: StorageUrlHelper.resolverUrlAssinada(rawUrl),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(color: Color(0xFF0A369D)),
+          );
+        }
+        final resolved = snapshot.data;
+        if (resolved == null || resolved.isEmpty) {
+          return const Center(
+            child: Icon(Icons.broken_image, color: Colors.white54, size: 36),
+          );
+        }
+        return Image.network(
+          resolved,
+          fit: fit,
+          loadingBuilder: loadingBuilder,
+          errorBuilder: errorBuilder,
+        );
+      },
+    );
   }
 
   void _abrirGaleriaAmpliada(FotoDocumentacaoItem assunto, int numeroAssunto, int initialFotoIndex) {
@@ -97,7 +130,7 @@ class _DocumentacaoPastaDialogState extends State<DocumentacaoPastaDialog> {
                   maxScale: 4.0,
                   child: Center(
                     child: hasUrl
-                        ? Image.network(fotoAtual.url, fit: BoxFit.contain)
+                        ? _buildResolvedImage(fotoAtual.url, fit: BoxFit.contain)
                         : const Icon(Icons.broken_image, color: Colors.white, size: 48),
                   ),
                 ),
@@ -494,7 +527,7 @@ class _DocumentacaoPastaDialogState extends State<DocumentacaoPastaDialog> {
                                             if (hasUrl)
                                               ClipRRect(
                                                 borderRadius: BorderRadius.circular(8),
-                                                child: Image.network(
+                                                child: _buildResolvedImage(
                                                   foto.url,
                                                   fit: BoxFit.contain,
                                                   loadingBuilder: (context, child, loadingProgress) {

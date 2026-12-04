@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 import '../models/chamado.dart';
 import '../models/dia_trabalho.dart';
 import '../models/log_horas_custos.dart';
@@ -11,6 +12,7 @@ import '../models/relatorio_custos_gerente.dart';
 import '../services/ats_pdf_service.dart';
 import '../services/chamados_service.dart';
 import '../services/offline_storage_service.dart';
+import '../services/storage_url_helper.dart';
 
 /// Modal de fechamento de custos do atendimento preenchido pelo técnico após
 /// concluir o serviço ("Relatório p/ Gerente"). Ao enviar, atualiza KM/despesas,
@@ -436,15 +438,13 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
             custosGerente: custos,
           );
 
-          final cleanAts = _chamadoAtual.numeroAts.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-          final pdfPath = 'relatorios_ats/ats_${cleanAts}_v$versao.pdf';
-          final ts = DateTime.now().millisecondsSinceEpoch;
-          await client.storage.from('orcamentos').uploadBinary(
+          final pdfPath = 'relatorios_ats/${const Uuid().v4()}.pdf';
+          await client.storage.from(StorageUrlHelper.privateBucket).uploadBinary(
                 pdfPath,
                 pdfBytes,
-                fileOptions: const FileOptions(contentType: 'application/pdf', upsert: true),
+                fileOptions: const FileOptions(contentType: 'application/pdf', upsert: false),
               );
-          pdfUrl = '${client.storage.from('orcamentos').getPublicUrl(pdfPath)}?t=$ts';
+          pdfUrl = '${StorageUrlHelper.privatePrefix}$pdfPath';
         } catch (pdfErr) {
           if (kDebugMode) {
             debugPrint('[RelatorioGerenteDialog] Aviso ao atualizar PDF com custos: $pdfErr');

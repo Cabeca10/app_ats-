@@ -3,7 +3,9 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../models/ats_documentacao.dart';
+import 'auth_security_service.dart';
 import 'offline_storage_service.dart';
+import 'storage_url_helper.dart';
 
 /// Serviço responsável pelo gerenciamento, cache e sincronização das anotações e fotos de campo
 class AtsDocumentacaoService {
@@ -33,26 +35,39 @@ class AtsDocumentacaoService {
     if (safeName.isEmpty) {
       safeName = isPng ? 'foto.png' : 'foto.jpg';
     }
-    final uniqueSuffix = const Uuid().v4().substring(0, 8);
-    final remotePath =
-        'documentacoes/${chamadoId}_${DateTime.now().millisecondsSinceEpoch}_${uniqueSuffix}_$safeName';
+    final uniqueUuid = const Uuid().v4();
+    final remotePath = 'documentacoes/${uniqueUuid}_$safeName';
 
     final client = Supabase.instance.client;
-    await client.storage.from('orcamentos').uploadBinary(
-          remotePath,
-          bytes,
-          fileOptions: FileOptions(contentType: contentType, upsert: true),
-        );
-    return client.storage.from('orcamentos').getPublicUrl(remotePath);
+    try {
+      await client.storage.from(StorageUrlHelper.privateBucket).uploadBinary(
+            remotePath,
+            bytes,
+            fileOptions: FileOptions(contentType: contentType, upsert: false),
+          );
+      return '${StorageUrlHelper.privatePrefix}$remotePath';
+    } catch (e) {
+      await AuthSecurityService.tratarErroSessao(e);
+      rethrow;
+    }
   }
 
   /// Remove uma foto da documentação do Storage (best-effort)
   Future<void> removerFotoStorage(String url) async {
     final trimmed = url.trim();
-    if (trimmed.isEmpty || trimmed.contains('storage.local') || !trimmed.contains('/orcamentos/')) {
+    if (trimmed.isEmpty || trimmed.contains('storage.local')) {
       return;
     }
     try {
+      final privPath = StorageUrlHelper.extractPrivatePath(trimmed);
+      if (privPath != null) {
+        await Supabase.instance.client.storage
+            .from(StorageUrlHelper.privateBucket)
+            .remove([privPath]);
+        return;
+      }
+
+      if (!trimmed.contains('/orcamentos/')) return;
       var path = trimmed.split('/orcamentos/').last.split('?').first;
       try {
         path = Uri.decodeFull(path);
@@ -62,6 +77,7 @@ class AtsDocumentacaoService {
         await Supabase.instance.client.storage.from('orcamentos').remove([path]);
       }
     } catch (e) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[AtsDocumentacaoService] Aviso ao remover foto do Storage: $e');
       }

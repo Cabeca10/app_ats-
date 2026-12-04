@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/tecnico.dart';
+import 'auth_security_service.dart';
 import 'offline_storage_service.dart';
 
 /// Serviço para gerenciar a equipe de técnicos em campo com contas reais no Supabase Auth + public.usuarios
@@ -75,6 +76,7 @@ class TecnicosService {
       tecnicosNotifier.value = lista;
       await _salvarLocalmente();
     } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
       if (kDebugMode) {
         debugPrint('[TecnicosService] Falha ao sincronizar equipe técnica com Supabase: $e\n$stack');
       }
@@ -205,6 +207,33 @@ class TecnicosService {
       tecnicosNotifier.value = tecnicosNotifier.value.where((t) => t.id != id).toList();
       await _salvarLocalmente();
     } catch (e) {
+      throw Exception(_extrairErroEdgeFunction(e));
+    }
+  }
+
+  /// Desativa (offboarding real) um técnico: marca ativo = false, bane no Auth e revoga sessões
+  Future<void> desativarTecnico(String id) async {
+    try {
+      final res = await Supabase.instance.client.functions.invoke(
+        'manage-technician',
+        body: {
+          'action': 'deactivate',
+          'id': id,
+        },
+      );
+
+      final data = res.data;
+      if (res.status != 200) {
+        final msg = (data is Map && data['error'] != null)
+            ? data['error'].toString()
+            : 'Erro ao desativar técnico no servidor.';
+        throw Exception(msg);
+      }
+
+      tecnicosNotifier.value = tecnicosNotifier.value.where((t) => t.id != id).toList();
+      await _salvarLocalmente();
+    } catch (e) {
+      await AuthSecurityService.tratarErroSessao(e);
       throw Exception(_extrairErroEdgeFunction(e));
     }
   }

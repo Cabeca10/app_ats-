@@ -1,4 +1,4 @@
-import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const ALLOWED_ORIGINS = new Set([
@@ -52,6 +52,10 @@ serve(async (req) => {
       },
     );
   }
+
+  let claimedByThisRequest = false;
+  let adminClient: ReturnType<typeof createClient> | null = null;
+  let claimedToken = "";
 
   try {
     const body = await req.json().catch(() => null);
@@ -111,14 +115,14 @@ serve(async (req) => {
       );
     }
 
-    const adminClient = createClient(supabaseUrl, serviceKey, {
+    adminClient = createClient(supabaseUrl, serviceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
     const { data: chamado, error: fetchError } = await adminClient
       .from("chamados")
       .select(
-        "id, numero_ats, status, aceite_data, termos_aceitos, razao_social, cliente_razao_social, responsavel_aceite_nome, email_cliente, cliente_email, orcamento_pdf_url, pdf_url",
+        "id, numero_ats, status, aceite_data, termos_aceitos, razao_social, cliente_razao_social, responsavel_aceite_nome, email_cliente, cliente_email, orcamento_pdf_url, pdf_url, comprovante_enviado_em",
       )
       .eq("token_url", token)
       .maybeSingle();
@@ -141,6 +145,18 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({
           error: "Orcamento nao esta em estado aprovado para envio de comprovante.",
+        }),
+        {
+          status: 409,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    if (chamado.comprovante_enviado_em) {
+      return new Response(
+        JSON.stringify({
+          error: "Comprovante de e-mail ja foi enviado para este orcamento.",
         }),
         {
           status: 409,
@@ -219,6 +235,35 @@ serve(async (req) => {
       );
     }
 
+    // Trava atomica anti-spam: garante disparo unico antes de chamar o Resend
+    const { data: claimedRow, error: claimError } = await adminClient
+      .from("chamados")
+      .update({ comprovante_enviado_em: new Date().toISOString() })
+      .eq("token_url", token)
+      .eq("status", "aprovado_pendente")
+      .is("comprovante_enviado_em", null)
+      .select("id")
+      .maybeSingle();
+
+    if (claimError) {
+      throw new Error(`Falha ao registrar trava de envio: ${claimError.message}`);
+    }
+
+    if (!claimedRow) {
+      return new Response(
+        JSON.stringify({
+          error: "Comprovante de e-mail ja foi enviado para este orcamento.",
+        }),
+        {
+          status: 409,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    claimedByThisRequest = true;
+    claimedToken = token;
+
     const numeroAtsSafe = escapeHtml(String(chamado.numero_ats || "S/N"));
     const razaoSocialSafe = escapeHtml(
       String(chamado.razao_social || chamado.cliente_razao_social || "Cliente"),
@@ -284,6 +329,15 @@ serve(async (req) => {
       },
     );
   } catch (error) {
+    if (claimedByThisRequest && adminClient && claimedToken) {
+      try {
+        await adminClient
+          .from("chamados")
+          .update({ comprovante_enviado_em: null })
+          .eq("token_url", claimedToken);
+      } catch (_) {}
+    }
+
     return new Response(
       JSON.stringify({
         error: error instanceof Error ? error.message : String(error),

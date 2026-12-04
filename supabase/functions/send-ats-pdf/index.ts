@@ -5,13 +5,30 @@
 // Runtime: Deno / TypeScript
 // ==============================================================================
 
+import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import nodemailer from "npm:nodemailer@6.9.16";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://pmach-ats.web.app",
+  "https://pmach-ats.firebaseapp.com",
+]);
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get("origin") || "").trim();
+  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  const allowOrigin =
+    ALLOWED_ORIGINS.has(origin) || isLocalhost
+      ? origin
+      : "https://pmach-ats.web.app";
+
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+}
 
 interface SendPdfPayload {
   chamado_id?: string;
@@ -21,7 +38,11 @@ interface SendPdfPayload {
   origem?: "tecnico" | "gerente";
 }
 
-function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+function jsonResponse(
+  body: Record<string, unknown>,
+  status = 200,
+  corsHeaders: Record<string, string> = { "Access-Control-Allow-Origin": "https://pmach-ats.web.app" },
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -48,7 +69,11 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-Deno.serve(async (req: Request) => {
+serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const respond = (body: Record<string, unknown>, status = 200) =>
+    jsonResponse(body, status, corsHeaders);
+
   // Tratamento de CORS Preflight
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -58,7 +83,7 @@ Deno.serve(async (req: Request) => {
     // 0. Validação de autenticação via JWT
     const authHeader = req.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return jsonResponse(
+      return respond(
         { error: "Acesso não autorizado: Cabeçalho Authorization ausente ou inválido." },
         401,
       );
@@ -73,7 +98,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: authData, error: authError } = await supabase.auth.getUser(jwtToken);
     if (authError || !authData?.user) {
-      return jsonResponse(
+      return respond(
         { error: "Acesso não autorizado: Sessão inválida ou expirada." },
         401,
       );
@@ -85,7 +110,7 @@ Deno.serve(async (req: Request) => {
     const origem: "tecnico" | "gerente" = payload.origem === "tecnico" ? "tecnico" : "gerente";
 
     if (!chamadoId) {
-      return jsonResponse({ error: "Parâmetro obrigatório ausente: chamado_id" }, 400);
+      return respond({ error: "Parâmetro obrigatório ausente: chamado_id" }, 400);
     }
 
     // 1. Verifica usuário ativo em public.usuarios e busca os dados do chamado
@@ -96,7 +121,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (callerRow?.ativo === false) {
-      return jsonResponse({ error: "Acesso negado: conta de usuário desativada." }, 403);
+      return respond({ error: "Acesso negado: conta de usuário desativada." }, 403);
     }
 
     const callerRole = String(
@@ -108,7 +133,7 @@ Deno.serve(async (req: Request) => {
     const isTecnico = callerRole === "tecnico";
 
     if (!isGerente && !isTecnico) {
-      return jsonResponse({ error: "Acesso negado: usuário sem perfil autorizado." }, 403);
+      return respond({ error: "Acesso negado: usuário sem perfil autorizado." }, 403);
     }
 
     const { data: chamado, error: chamadoError } = await supabase
@@ -120,7 +145,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (chamadoError || !chamado) {
-      return jsonResponse(
+      return respond(
         { error: `Chamado não encontrado: ${chamadoError?.message || chamadoId}` },
         404,
       );
@@ -145,7 +170,7 @@ Deno.serve(async (req: Request) => {
       }
 
       if (!isAssigned) {
-        return jsonResponse(
+        return respond(
           { error: "Acesso negado: você não está vinculado a este chamado." },
           403,
         );
@@ -155,7 +180,7 @@ Deno.serve(async (req: Request) => {
     // Regra: enviar SOMENTE para o e-mail do cliente cadastrado no chamado (sem CC)
     const emailDestino = String(chamado.email_cliente || chamado.cliente_email || "").trim();
     if (!emailDestino) {
-      return jsonResponse(
+      return respond(
         {
           error: "O chamado não possui e-mail de cliente cadastrado para envio.",
           code: "MISSING_CLIENT_EMAIL",
@@ -180,26 +205,74 @@ Deno.serve(async (req: Request) => {
     const isTecnicoSemCustosGerente =
       origem === "tecnico" && chamado.relatorio_gerente_enviado !== true;
 
-    const storagePrefix = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/orcamentos/`;
-    const safeDirectPdfUrl =
-      directPdfUrl && directPdfUrl.startsWith(storagePrefix) ? directPdfUrl : null;
-    const candidatePdfUrl = safeDirectPdfUrl || chamado.relatorio_pdf_url || chamado.orcamento_pdf_url;
-    const finalPdfUrl =
-      candidatePdfUrl && String(candidatePdfUrl).startsWith(storagePrefix)
-        ? String(candidatePdfUrl)
-        : null;
+    const baseStorageUrl = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/`;
+    const publicOrcamentosPrefix = `${baseStorageUrl}orcamentos/`;
+    const privateBucketPrefix = "storage://relatorios-privados/";
+    const privateHttpPrefix = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/sign/relatorios-privados/`;
+    const privateObjPrefix = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/relatorios-privados/`;
 
-    // 2. Baixar o arquivo PDF para anexar no e-mail
+    const isAllowedPdfRef = (ref: string | null | undefined): boolean => {
+      if (!ref) return false;
+      const trimmed = String(ref).trim();
+      return (
+        trimmed.startsWith(publicOrcamentosPrefix) ||
+        trimmed.startsWith(privateBucketPrefix) ||
+        trimmed.startsWith(privateHttpPrefix) ||
+        trimmed.startsWith(privateObjPrefix)
+      );
+    };
+
+    const safeDirectPdfUrl = isAllowedPdfRef(directPdfUrl) ? directPdfUrl!.trim() : null;
+    const candidatePdfUrl = safeDirectPdfUrl || chamado.relatorio_pdf_url || chamado.orcamento_pdf_url;
+    const rawPdfRef = candidatePdfUrl && isAllowedPdfRef(String(candidatePdfUrl))
+      ? String(candidatePdfUrl).trim()
+      : null;
+
+    // 2. Baixar o arquivo PDF para anexar no e-mail e gerar link assinado se estiver no bucket privado
     let pdfBase64: string | null = null;
-    if (finalPdfUrl) {
-      try {
-        const pdfRes = await fetch(finalPdfUrl);
-        if (pdfRes.ok) {
-          const pdfBuffer = await pdfRes.arrayBuffer();
-          pdfBase64 = arrayBufferToBase64(pdfBuffer);
+    let finalPdfUrl: string | null = rawPdfRef;
+
+    if (rawPdfRef) {
+      if (rawPdfRef.startsWith(privateBucketPrefix) || rawPdfRef.startsWith(privateObjPrefix) || rawPdfRef.startsWith(privateHttpPrefix)) {
+        let privPath = rawPdfRef
+          .replace(privateBucketPrefix, "")
+          .replace(privateObjPrefix, "")
+          .replace(privateHttpPrefix, "")
+          .split("?")[0]
+          .replace(/^\/+/, "");
+        try {
+          privPath = decodeURIComponent(privPath);
+        } catch (_) {}
+
+        if (privPath) {
+          try {
+            const { data: signedData } = await supabase.storage
+              .from("relatorios-privados")
+              .createSignedUrl(privPath, 900);
+            if (signedData?.signedUrl) {
+              finalPdfUrl = signedData.signedUrl;
+            }
+            const { data: blobData } = await supabase.storage
+              .from("relatorios-privados")
+              .download(privPath);
+            if (blobData) {
+              const pdfBuffer = await blobData.arrayBuffer();
+              pdfBase64 = arrayBufferToBase64(pdfBuffer);
+            }
+          } catch (e) {
+            console.warn("Aviso ao baixar PDF privado para anexo:", e);
+          }
         }
-      } catch (e) {
-        console.warn("Aviso ao baixar PDF para anexo:", e);
+      } else {
+        try {
+          const pdfRes = await fetch(rawPdfRef);
+          if (pdfRes.ok) {
+            const pdfBuffer = await pdfRes.arrayBuffer();
+            pdfBase64 = arrayBufferToBase64(pdfBuffer);
+          }
+        } catch (e) {
+          console.warn("Aviso ao baixar PDF para anexo:", e);
+        }
       }
     }
 
@@ -280,7 +353,7 @@ Deno.serve(async (req: Request) => {
     // 4. Disparo real via Google Apps Script (HTTPS), Gmail SMTP (porta 465 SSL/TLS) ou Resend API
     const gmailWebhookUrl = (Deno.env.get("GMAIL_WEBHOOK_URL") ?? "").trim();
     const gmailWebhookToken = (Deno.env.get("GMAIL_WEBHOOK_TOKEN") ?? "").trim();
-    const gmailUser = (Deno.env.get("GMAIL_USER") ?? "relatorios.pmach@gmail.com").trim();
+    const gmailUser = (Deno.env.get("GMAIL_USER") ?? "").trim();
     const gmailAppPassword = (Deno.env.get("GMAIL_APP_PASSWORD") ?? "").replace(/\s+/g, "").trim();
     const smtpHost = (Deno.env.get("SMTP_HOST") ?? "smtp.gmail.com").trim();
     const smtpPort = Number(Deno.env.get("SMTP_PORT") ?? "465") || 465;
@@ -317,7 +390,7 @@ Deno.serve(async (req: Request) => {
         const errDetail = parsed?.error
           ? String(parsed.error)
           : `Falha no envio via Google Apps Script (HTTP ${hookRes.status})`;
-        return jsonResponse(
+        return respond(
           {
             success: false,
             provider: "gmail_apps_script",
@@ -328,7 +401,7 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      return jsonResponse({
+      return respond({
         success: true,
         provider: "gmail_apps_script",
         emailSent: true,
@@ -338,6 +411,16 @@ Deno.serve(async (req: Request) => {
     }
 
     if (gmailAppPassword.length > 0) {
+      if (!gmailUser) {
+        return respond(
+          {
+            success: false,
+            emailSent: false,
+            error: "Remetente SMTP não configurado no servidor (GMAIL_USER).",
+          },
+          500,
+        );
+      }
       const transporter = nodemailer.createTransport({
         host: smtpHost,
         port: smtpPort,
@@ -365,7 +448,7 @@ Deno.serve(async (req: Request) => {
           : undefined,
       });
 
-      return jsonResponse({
+      return respond({
         success: true,
         provider: "gmail_smtp",
         emailSent: true,
@@ -378,7 +461,7 @@ Deno.serve(async (req: Request) => {
     if (resendApiKey.length > 0) {
       const resendFrom = emailFromOverride || (Deno.env.get("RESEND_FROM") ?? "").trim();
       if (!resendFrom) {
-        return jsonResponse(
+        return respond(
           {
             ok: false,
             error: "Remetente de e-mail não configurado no servidor (RESEND_FROM).",
@@ -413,7 +496,7 @@ Deno.serve(async (req: Request) => {
 
       const resendResponse = await res.json();
       if (!res.ok) {
-        return jsonResponse(
+        return respond(
           {
             success: false,
             provider: "resend",
@@ -425,7 +508,7 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      return jsonResponse({
+      return respond({
         success: true,
         provider: "resend",
         emailSent: true,
@@ -435,7 +518,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    return jsonResponse(
+    return respond(
       {
         success: false,
         emailSent: false,
@@ -447,7 +530,9 @@ Deno.serve(async (req: Request) => {
     );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Erro interno do servidor";
-    console.error("Erro na Edge Function send-ats-pdf:", err);
-    return jsonResponse({ success: false, emailSent: false, error: message }, 500);
+      if (err instanceof Error) {
+        console.error("Erro na Edge Function send-ats-pdf:", err.message);
+      }
+      return respond({ success: false, emailSent: false, error: message }, 500);
   }
 });
