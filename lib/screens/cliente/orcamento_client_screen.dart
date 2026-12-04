@@ -6,7 +6,6 @@ import 'package:printing/printing.dart';
 import 'package:signature/signature.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/chamado.dart';
-import '../../services/chamados_service.dart';
 import '../../services/orcamento_pdf_service.dart';
 
 class OrcamentoClientScreen extends StatefulWidget {
@@ -101,18 +100,14 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
         _chamado = null;
         _erroCarregamento =
             'Este link de orçamento expirou (prazo de 30 dias). Solicite um novo link ao atendimento.';
+        return;
       } else if (data != null) {
         _chamado = Chamado.fromMap(data);
       } else {
-        final local = ChamadosService.instance.obterChamadoPorToken(widget.token);
-        if (local != null) {
-          _chamado = local;
-        } else {
-          _chamado = null;
-          _erroCarregamento =
-              'Orçamento não encontrado no servidor. Verifique se o link está correto ou solicite um novo link ao gerente.';
-          return;
-        }
+        _chamado = null;
+        _erroCarregamento =
+            'Orçamento não encontrado ou indisponível no servidor. Verifique se o link está correto ou solicite um novo link ao gerente.';
+        return;
       }
 
       final jaAprovado = _chamado!.status == ChamadoStatus.aprovadoPendente ||

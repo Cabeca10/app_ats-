@@ -438,7 +438,7 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
             custosGerente: custos,
           );
 
-          final pdfPath = 'relatorios_ats/${const Uuid().v4()}.pdf';
+          final pdfPath = 'relatorios_ats/${_chamadoAtual.id}/${const Uuid().v4()}.pdf';
           await client.storage.from(StorageUrlHelper.privateBucket).uploadBinary(
                 pdfPath,
                 pdfBytes,

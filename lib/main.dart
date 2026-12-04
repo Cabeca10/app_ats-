@@ -196,9 +196,21 @@ class AuthWrapper extends StatefulWidget {
 }
 
 class _AuthWrapperState extends State<AuthWrapper> {
+  static const Duration _inactivityTimeout = Duration(minutes: 30);
   late final StreamSubscription<AuthState> _authSubscription;
+  Timer? _inactivityTimer;
   bool _initialCheckDone = false;
   Session? _session;
+
+  void _resetInactivityTimer() {
+    _inactivityTimer?.cancel();
+    if (_session == null) return;
+    _inactivityTimer = Timer(_inactivityTimeout, () {
+      if (mounted && _session != null) {
+        AuthSecurityService.executarRemoteWipe();
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -209,6 +221,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
     _session = Supabase.instance.client.auth.currentSession;
     if (_session?.user != null) {
       _inicializarSessao(_session!.user);
+      _resetInactivityTimer();
     } else {
       _initialCheckDone = true;
     }
@@ -221,11 +234,13 @@ class _AuthWrapperState extends State<AuthWrapper> {
         });
       }
       if (data.event == AuthChangeEvent.signedOut) {
+        _inactivityTimer?.cancel();
         AppAuthState.currentUserRole = null;
         ChamadosService.instance.chamadosNotifier.value = [];
         TecnicosService.instance.tecnicosNotifier.value = [];
         OfflineStorageService.instance.limparCacheAoSair();
       } else if (data.session?.user != null) {
+        _resetInactivityTimer();
         _resolverPerfilAutomatico(data.session!.user);
         ChamadosService.instance.inicializarESincronizar();
       }
@@ -312,6 +327,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   @override
   void dispose() {
+    _inactivityTimer?.cancel();
     _authSubscription.cancel();
     super.dispose();
   }
@@ -327,19 +343,23 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
 
     if (_session != null) {
-      if (AppAuthState.selectedRole == 'Gerente') {
-        return GerenteDashboard(
-          onLogout: () {
-            setState(() {});
-          },
-        );
-      } else {
-        return TecnicoDashboard(
-          onLogout: () {
-            setState(() {});
-          },
-        );
-      }
+      final Widget dashboard = AppAuthState.selectedRole == 'Gerente'
+          ? GerenteDashboard(
+              onLogout: () {
+                setState(() {});
+              },
+            )
+          : TecnicoDashboard(
+              onLogout: () {
+                setState(() {});
+              },
+            );
+      return Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _resetInactivityTimer(),
+        onPointerSignal: (_) => _resetInactivityTimer(),
+        child: dashboard,
+      );
     } else {
       return const LoginScreen();
     }

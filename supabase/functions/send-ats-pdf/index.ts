@@ -114,19 +114,17 @@ serve(async (req: Request) => {
     }
 
     // 1. Verifica usuário ativo em public.usuarios e busca os dados do chamado
-    const { data: callerRow } = await supabase
+    const { data: callerRow, error: callerError } = await supabase
       .from("usuarios")
       .select("id, role, perfil, ativo")
       .eq("id", authData.user.id)
       .maybeSingle();
 
-    if (callerRow?.ativo === false) {
-      return respond({ error: "Acesso negado: conta de usuário desativada." }, 403);
+    if (callerError || !callerRow || callerRow.ativo !== true) {
+      return respond({ error: "Acesso negado: conta de usuário inativa ou não cadastrada." }, 403);
     }
 
-    const callerRole = String(
-      callerRow?.role || callerRow?.perfil || authData.user.app_metadata?.role || "",
-    )
+    const callerRole = String(callerRow.role || callerRow.perfil || "")
       .toLowerCase()
       .trim();
     const isGerente = ["gerente", "gerente_tecnico"].includes(callerRole);
@@ -222,7 +220,17 @@ serve(async (req: Request) => {
       );
     };
 
-    const safeDirectPdfUrl = isAllowedPdfRef(directPdfUrl) ? directPdfUrl!.trim() : null;
+    const isDirectPdfBoundToChamado = (ref: string | null | undefined): boolean => {
+      if (!isAllowedPdfRef(ref)) return false;
+      const trimmed = String(ref).trim();
+      return (
+        trimmed === String(chamado.relatorio_pdf_url ?? "").trim() ||
+        trimmed === String(chamado.orcamento_pdf_url ?? "").trim() ||
+        trimmed.includes(`/${chamado.id}/`)
+      );
+    };
+
+    const safeDirectPdfUrl = isDirectPdfBoundToChamado(directPdfUrl) ? directPdfUrl!.trim() : null;
     const candidatePdfUrl = safeDirectPdfUrl || chamado.relatorio_pdf_url || chamado.orcamento_pdf_url;
     const rawPdfRef = candidatePdfUrl && isAllowedPdfRef(String(candidatePdfUrl))
       ? String(candidatePdfUrl).trim()

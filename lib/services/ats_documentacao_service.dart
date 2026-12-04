@@ -36,7 +36,7 @@ class AtsDocumentacaoService {
       safeName = isPng ? 'foto.png' : 'foto.jpg';
     }
     final uniqueUuid = const Uuid().v4();
-    final remotePath = 'documentacoes/${uniqueUuid}_$safeName';
+    final remotePath = 'documentacoes/$chamadoId/${uniqueUuid}_$safeName';
 
     final client = Supabase.instance.client;
     try {
