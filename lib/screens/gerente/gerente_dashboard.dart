@@ -38,6 +38,11 @@ class GerenteDashboard extends StatefulWidget {
 class _GerenteDashboardState extends State<GerenteDashboard> {
   int _selectedMenuIndex = 1; // Tabela de chamados selecionada por padrão para visão de gestão
   bool _mostrarModoCards = false; // Alterna entre visão em Tabela e visão em Cards
+  bool _sidebarRecolhida = false; // Permite recolher o menu lateral em telas de PC para ampliar a tabela
+  final ScrollController _tabelaChamadosHScroll = ScrollController();
+  final ScrollController _tabelaChamadosVScroll = ScrollController();
+  final ScrollController _registroChamadosHScroll = ScrollController();
+  final ScrollController _registroChamadosVScroll = ScrollController();
   String _filtroStatus = 'todos';
   String _buscaTexto = '';
   String? _enviandoEmailChamadoId;
@@ -63,6 +68,15 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
     TecnicosService.instance.inicializarESincronizar();
     ChamadosService.instance.inicializarESincronizar();
     _carregarDocumentacoesGerente();
+  }
+
+  @override
+  void dispose() {
+    _tabelaChamadosHScroll.dispose();
+    _tabelaChamadosVScroll.dispose();
+    _registroChamadosHScroll.dispose();
+    _registroChamadosVScroll.dispose();
+    super.dispose();
   }
 
   Future<void> _carregarPlanilhasMesGerente() async {
@@ -298,8 +312,8 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
         bottom: false,
         child: Row(
           children: [
-            // 1. MENU LATERAL FIXO EM TELAS AMPLAS
-            if (!isCompactScreen) _buildSidebarContent(),
+            // 1. MENU LATERAL FIXO EM TELAS AMPLAS (recolhível para ampliar a tabela)
+            if (!isCompactScreen && !_sidebarRecolhida) _buildSidebarContent(),
 
             // 2. ÁREA PRINCIPAL
             Expanded(
@@ -334,6 +348,16 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                                       tooltip: 'Abrir menu',
                                       onPressed: () => Scaffold.of(drawerCtx).openDrawer(),
                                     ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                ] else ...[
+                                  IconButton(
+                                    icon: Icon(
+                                      _sidebarRecolhida ? Icons.menu_rounded : Icons.menu_open_rounded,
+                                      color: const Color(0xFF0F172A),
+                                    ),
+                                    tooltip: _sidebarRecolhida ? 'Expandir menu lateral' : 'Recolher menu lateral',
+                                    onPressed: () => setState(() => _sidebarRecolhida = !_sidebarRecolhida),
                                   ),
                                   const SizedBox(width: 4),
                                 ],
@@ -694,14 +718,35 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                           ],
                         ),
                       )
-                    : SingleChildScrollView(
-                        scrollDirection: Axis.vertical,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: DataTable(
-                            headingRowColor: MaterialStateProperty.all(const Color(0xFFF8FAFC)),
-                            horizontalMargin: 20,
-                            columnSpacing: 24,
+                    : LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isTightDesktop = constraints.maxWidth < 1320;
+                          return Scrollbar(
+                            controller: _tabelaChamadosHScroll,
+                            thumbVisibility: true,
+                            trackVisibility: true,
+                            interactive: true,
+                            thickness: 10,
+                            radius: const Radius.circular(6),
+                            child: SingleChildScrollView(
+                              controller: _tabelaChamadosHScroll,
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                                child: Scrollbar(
+                                  controller: _tabelaChamadosVScroll,
+                                  thumbVisibility: true,
+                                  interactive: true,
+                                  child: SingleChildScrollView(
+                                    controller: _tabelaChamadosVScroll,
+                                    scrollDirection: Axis.vertical,
+                                    child: DataTable(
+                                      headingRowColor: MaterialStateProperty.all(const Color(0xFFF8FAFC)),
+                                      headingRowHeight: 44,
+                                      dataRowMinHeight: 46,
+                                      horizontalMargin: isTightDesktop ? 10 : 16,
+                                      columnSpacing: isTightDesktop ? 12 : 18,
                             columns: const [
                               DataColumn(label: Text('ATS Nº', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                               DataColumn(label: Text('Cliente / Razão Social', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
@@ -939,8 +984,13 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                                 ],
                               );
                             }).toList(),
-                          ),
-                        ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
               ),
             ],
@@ -1127,14 +1177,35 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                           ],
                         ),
                       )
-                    : SingleChildScrollView(
-                        scrollDirection: Axis.vertical,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: DataTable(
-                            headingRowColor: MaterialStateProperty.all(const Color(0xFFF8FAFC)),
-                            horizontalMargin: 20,
-                            columnSpacing: 28,
+                    : LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isTightDesktop = constraints.maxWidth < 1200;
+                          return Scrollbar(
+                            controller: _registroChamadosHScroll,
+                            thumbVisibility: true,
+                            trackVisibility: true,
+                            interactive: true,
+                            thickness: 10,
+                            radius: const Radius.circular(6),
+                            child: SingleChildScrollView(
+                              controller: _registroChamadosHScroll,
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                                child: Scrollbar(
+                                  controller: _registroChamadosVScroll,
+                                  thumbVisibility: true,
+                                  interactive: true,
+                                  child: SingleChildScrollView(
+                                    controller: _registroChamadosVScroll,
+                                    scrollDirection: Axis.vertical,
+                                    child: DataTable(
+                                      headingRowColor: MaterialStateProperty.all(const Color(0xFFF8FAFC)),
+                                      headingRowHeight: 44,
+                                      dataRowMinHeight: 46,
+                                      horizontalMargin: isTightDesktop ? 12 : 18,
+                                      columnSpacing: isTightDesktop ? 14 : 22,
                             columns: const [
                               DataColumn(label: Text('ATS Nº', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                               DataColumn(label: Text('Cliente / Razão Social', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
@@ -1227,8 +1298,13 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                                 ],
                               );
                             }).toList(),
-                          ),
-                        ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
               ),
             ],
