@@ -47,7 +47,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   late final PageController _diasPageController;
   int _diaAtualIndex = 0;
 
-  // 1. Dados do Cabeçalho (Leitura)
+  // 1. Dados do Cabeçalho (Editáveis pelo técnico para correções)
   late String _numeroAts;
   late String _chamadoId;
   late String _razaoSocial;
@@ -57,6 +57,29 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   late String _fabricante;
   late String _numeroSerie;
   late String _defeitoRelatado;
+  final _razaoSocialCtrl = TextEditingController();
+  final _emailClienteCtrl = TextEditingController();
+  final _enderecoCtrl = TextEditingController();
+  final _modeloMaquinaCtrl = TextEditingController();
+  final _fabricanteCtrl = TextEditingController();
+  final _numeroSerieCtrl = TextEditingController();
+  final _defeitoRelatadoCtrl = TextEditingController();
+
+  void _syncCabecalhoFromControllers() {
+    _razaoSocial = _razaoSocialCtrl.text.trim();
+    final emailTrim = _emailClienteCtrl.text.trim();
+    _emailCliente = emailTrim.isNotEmpty ? emailTrim : 'Não informado';
+    final endTrim = _enderecoCtrl.text.trim();
+    _endereco = endTrim.isNotEmpty ? endTrim : 'Não informado';
+    final modTrim = _modeloMaquinaCtrl.text.trim();
+    _modeloMaquina = modTrim.isNotEmpty ? modTrim : 'Em levantamento';
+    final fabTrim = _fabricanteCtrl.text.trim();
+    _fabricante = fabTrim.isNotEmpty ? fabTrim : 'N/A';
+    final serieTrim = _numeroSerieCtrl.text.trim();
+    _numeroSerie = serieTrim.isNotEmpty ? serieTrim : 'N/A';
+    final defTrim = _defeitoRelatadoCtrl.text.trim();
+    _defeitoRelatado = defTrim.isNotEmpty ? defTrim : 'Nenhum defeito cadastrado';
+  }
 
   // 1.1 Classificação do Atendimento e Equipe Técnica
   String _tipoAtendimento = 'MANUTENÇÃO';
@@ -216,6 +239,14 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       _numeroSerie = '';
       _defeitoRelatado = '';
     }
+
+    _razaoSocialCtrl.text = _razaoSocial;
+    _emailClienteCtrl.text = (_emailCliente == 'Não informado') ? '' : _emailCliente;
+    _enderecoCtrl.text = (_endereco == 'Não informado' || _endereco == 'Conforme cadastro') ? '' : _endereco;
+    _modeloMaquinaCtrl.text = (_modeloMaquina == 'Em levantamento' || _modeloMaquina == 'N/A') ? '' : _modeloMaquina;
+    _fabricanteCtrl.text = (_fabricante == 'N/A') ? '' : _fabricante;
+    _numeroSerieCtrl.text = (_numeroSerie == 'N/A') ? '' : _numeroSerie;
+    _defeitoRelatadoCtrl.text = (_defeitoRelatado == 'Nenhum defeito cadastrado' || _defeitoRelatado == 'N/A') ? '' : _defeitoRelatado;
 
     if ((widget.isRevisao || widget.isEnvioGerente) && _versaoRelatorioAtual <= 0) {
       _versaoRelatorioAtual = 1;
@@ -629,6 +660,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   /// Salva rascunho das informações (memorial, despesas e dias de trabalho)
   /// sem exigir assinatura imediata, permitindo alternar entre PC e Celular
   Future<void> _salvarRascunho({bool silencioso = false}) async {
+    _syncCabecalhoFromControllers();
     setState(() => _isSavingDraft = true);
 
     final kmRodado = double.tryParse(_kmRodadoCtrl.text.replaceAll(',', '.')) ?? 0.0;
@@ -681,16 +713,30 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         final client = Supabase.instance.client;
 
         // Atualiza chamado mantendo status atual (sem rebaixar finalizado durante revisão)
+        final emailCabecalho = _emailValido(_emailClienteCtrl.text);
         final emailRascunho = _emailValido(_emailRelatorioCtrl.text);
+        final emailFinalRascunho = emailCabecalho.isNotEmpty ? emailCabecalho : emailRascunho;
         final whatsRascunho = _whatsappRelatorioCtrl.text.trim();
         final chamadoUpdate = <String, dynamic>{
+          if (_razaoSocialCtrl.text.trim().isNotEmpty)
+            'razao_social': _razaoSocialCtrl.text.trim(),
+          if (_enderecoCtrl.text.trim().isNotEmpty)
+            'endereco': _enderecoCtrl.text.trim(),
+          if (_modeloMaquinaCtrl.text.trim().isNotEmpty)
+            'modelo_maquina': _modeloMaquinaCtrl.text.trim(),
+          if (_fabricanteCtrl.text.trim().isNotEmpty)
+            'fabricante': _fabricanteCtrl.text.trim(),
+          if (_numeroSerieCtrl.text.trim().isNotEmpty)
+            'numero_serie': _numeroSerieCtrl.text.trim(),
+          if (_defeitoRelatadoCtrl.text.trim().isNotEmpty)
+            'defeito_relatado': _defeitoRelatadoCtrl.text.trim(),
           'servico_executado': _servicoExecutadoCtrl.text.trim(),
           'status': widget.isRevisao ? ChamadoStatus.finalizado : ChamadoStatus.emAtendimento,
           'tipo_atendimento': _tipoAtendimento,
           if (_responsavelNomeCtrl.text.trim().isNotEmpty)
             'responsavel_aceite_nome': _responsavelNomeCtrl.text.trim(),
-          if (emailRascunho.isNotEmpty) 'email_cliente': emailRascunho,
-          if (emailRascunho.isNotEmpty) 'cliente_email': emailRascunho,
+          if (emailFinalRascunho.isNotEmpty) 'email_cliente': emailFinalRascunho,
+          if (emailFinalRascunho.isNotEmpty) 'cliente_email': emailFinalRascunho,
           if (whatsRascunho.isNotEmpty) 'telefone': whatsRascunho,
           'updated_at': DateTime.now().toIso8601String(),
         };
@@ -787,6 +833,13 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   void dispose() {
     _diasPageController.dispose();
     _signatureController.dispose();
+    _razaoSocialCtrl.dispose();
+    _emailClienteCtrl.dispose();
+    _enderecoCtrl.dispose();
+    _modeloMaquinaCtrl.dispose();
+    _fabricanteCtrl.dispose();
+    _numeroSerieCtrl.dispose();
+    _defeitoRelatadoCtrl.dispose();
     _kmRodadoCtrl.dispose();
     _pedagioCtrl.dispose();
     _refeicaoCtrl.dispose();
@@ -803,6 +856,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   // FLUXO DE FINALIZAÇÃO (OFFLINE-FIRST)
   // ============================================================================
   Future<void> _finalizarAtendimento() async {
+    _syncCabecalhoFromControllers();
     // 1. Validações (aceita assinatura mantida automaticamente no modo revisão ou Relatório p/ Gerente)
     final bool usandoAssinaturaNova = _signatureController.isNotEmpty;
     final bool podeUsarAssinaturaMantida =
@@ -1209,11 +1263,25 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         if (widget.isEnvioGerente) 'custo_total_gerado': _custoTotalGeradoAtual,
         if (widget.isEnvioGerente && _relatorioCustosJsonAtual != null)
           'relatorio_custos_json': _relatorioCustosJsonAtual,
+        if (_razaoSocialCtrl.text.trim().isNotEmpty)
+          'razao_social': _razaoSocialCtrl.text.trim(),
+        if (_enderecoCtrl.text.trim().isNotEmpty)
+          'endereco': _enderecoCtrl.text.trim(),
+        if (_modeloMaquinaCtrl.text.trim().isNotEmpty)
+          'modelo_maquina': _modeloMaquinaCtrl.text.trim(),
+        if (_fabricanteCtrl.text.trim().isNotEmpty)
+          'fabricante': _fabricanteCtrl.text.trim(),
+        if (_numeroSerieCtrl.text.trim().isNotEmpty)
+          'numero_serie': _numeroSerieCtrl.text.trim(),
+        if (_defeitoRelatadoCtrl.text.trim().isNotEmpty)
+          'defeito_relatado': _defeitoRelatadoCtrl.text.trim(),
         'servico_executado': _servicoExecutadoCtrl.text.trim(),
         'termos_aceitos': true,
         'responsavel_aceite_nome': _responsavelNomeCtrl.text.trim(),
-        if (emailDigitado.isNotEmpty) 'email_cliente': emailDigitado,
-        if (emailDigitado.isNotEmpty) 'cliente_email': emailDigitado,
+        if (emailDigitado.isNotEmpty || _emailValido(_emailClienteCtrl.text).isNotEmpty)
+          'email_cliente': emailDigitado.isNotEmpty ? emailDigitado : _emailValido(_emailClienteCtrl.text),
+        if (emailDigitado.isNotEmpty || _emailValido(_emailClienteCtrl.text).isNotEmpty)
+          'cliente_email': emailDigitado.isNotEmpty ? emailDigitado : _emailValido(_emailClienteCtrl.text),
         if (whatsappDigitado.isNotEmpty) 'telefone': whatsappDigitado,
         'aceite_data': DateTime.now().toIso8601String(),
         'updated_at': DateTime.now().toIso8601String(),
@@ -1855,25 +1923,124 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
             ],
           ),
           const Divider(height: 20, color: Color(0xFFF1F5F9)),
-          _buildInfoRow('Cliente / Razão Social:', _razaoSocial, isBold: true),
-          const SizedBox(height: 4),
-          _buildInfoRow('E-mail do Cliente:', _emailCliente),
-          const SizedBox(height: 4),
-          _buildInfoRow('Local / Endereço:', _endereco),
-          const SizedBox(height: 4),
-          _buildInfoRow('Máquina / Modelo:', '$_modeloMaquina ($_fabricante)'),
-          const SizedBox(height: 4),
-          _buildInfoRow('Nº de Série:', _numeroSerie),
-          const SizedBox(height: 4),
-          _buildInfoRow('Defeito Informado:', _defeitoRelatado, valueColor: const Color(0xFFDC2626)),
+          _buildEditableInfoRow(
+            label: 'Cliente / Razão Social:',
+            controller: _razaoSocialCtrl,
+            hint: 'Nome ou Razão Social',
+            isBold: true,
+          ),
+          const SizedBox(height: 6),
+          _buildEditableInfoRow(
+            label: 'E-mail do Cliente:',
+            controller: _emailClienteCtrl,
+            hint: 'Não informado',
+            keyboardType: TextInputType.emailAddress,
+          ),
+          const SizedBox(height: 6),
+          _buildEditableInfoRow(
+            label: 'Local / Endereço:',
+            controller: _enderecoCtrl,
+            hint: 'Não informado',
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const SizedBox(
+                width: 140,
+                child: Text(
+                  'Máquina / Fabricante:',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: _buildCompactTextField(
+                  controller: _modeloMaquinaCtrl,
+                  hint: 'Modelo da máquina',
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: _buildCompactTextField(
+                  controller: _fabricanteCtrl,
+                  hint: 'Fabricante',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _buildEditableInfoRow(
+            label: 'Nº de Série:',
+            controller: _numeroSerieCtrl,
+            hint: 'Não informado',
+          ),
+          const SizedBox(height: 6),
+          _buildEditableInfoRow(
+            label: 'Defeito Informado:',
+            controller: _defeitoRelatadoCtrl,
+            hint: 'Descreva o defeito',
+            valueColor: const Color(0xFFDC2626),
+            maxLines: 2,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildInfoRow(String label, String value, {bool isBold = false, Color? valueColor}) {
+  Widget _buildCompactTextField({
+    required TextEditingController controller,
+    required String hint,
+    bool isBold = false,
+    Color? valueColor,
+    TextInputType keyboardType = TextInputType.text,
+    int maxLines = 1,
+  }) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboardType,
+      maxLines: maxLines,
+      onChanged: (_) => _syncCabecalhoFromControllers(),
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
+        color: valueColor ?? const Color(0xFF1E293B),
+      ),
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8), fontWeight: FontWeight.normal),
+        isDense: true,
+        filled: true,
+        fillColor: const Color(0xFFF8FAFC),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: Color(0xFF0A369D), width: 1.2),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditableInfoRow({
+    required String label,
+    required TextEditingController controller,
+    required String hint,
+    bool isBold = false,
+    Color? valueColor,
+    TextInputType keyboardType = TextInputType.text,
+    int maxLines = 1,
+  }) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         SizedBox(
           width: 140,
@@ -1883,13 +2050,13 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
           ),
         ),
         Expanded(
-          child: Text(
-            value,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
-              color: valueColor ?? const Color(0xFF1E293B),
-            ),
+          child: _buildCompactTextField(
+            controller: controller,
+            hint: hint,
+            isBold: isBold,
+            valueColor: valueColor,
+            keyboardType: keyboardType,
+            maxLines: maxLines,
           ),
         ),
       ],
