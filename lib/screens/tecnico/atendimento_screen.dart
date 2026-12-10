@@ -7,6 +7,7 @@ import '../../models/ats_documentacao.dart';
 import '../../models/chamado.dart';
 import '../../services/ats_documentacao_service.dart';
 import '../../services/orientation_service.dart';
+import '../../widgets/horizontal_scrollbar_wrapper.dart';
 import 'ats_form_screen.dart';
 import 'tecnico_dashboard.dart';
 
@@ -1175,14 +1176,17 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
                                 ),
                                 const SizedBox(height: 6),
                                 SizedBox(
-                                  height: 210,
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: entry.fotos.length,
-                                    separatorBuilder: (_, _) => const SizedBox(width: 10),
-                                    itemBuilder: (ctx, fotoIdx) => SizedBox(
-                                      width: 230,
-                                      child: buildFotoItemTile(entry.fotos[fotoIdx], fotoIdx, 210),
+                                  height: 222,
+                                  child: HorizontalScrollbarBuilder(
+                                    builder: (ctx, hController) => ListView.separated(
+                                      controller: hController,
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: entry.fotos.length,
+                                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                                      itemBuilder: (ctx, fotoIdx) => SizedBox(
+                                        width: 230,
+                                        child: buildFotoItemTile(entry.fotos[fotoIdx], fotoIdx, 210),
+                                      ),
                                     ),
                                   ),
                                 ),

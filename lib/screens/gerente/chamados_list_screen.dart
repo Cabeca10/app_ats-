@@ -14,6 +14,7 @@ import '../../services/chamados_service.dart';
 import '../../services/orcamento_pdf_service.dart';
 import '../../services/tecnicos_service.dart';
 import '../../utils/url_helper.dart';
+import '../../widgets/horizontal_scrollbar_wrapper.dart';
 import '../../widgets/relatorio_gerente_dialog.dart';
 
 class ChamadosListScreen extends StatefulWidget {
@@ -95,8 +96,8 @@ class _ChamadosListScreenState extends State<ChamadosListScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    child: HorizontalScrollbarWrapper(
+                      padding: const EdgeInsets.only(bottom: 10),
                       child: Row(
                         children: [
                           _buildFilterChip('Todos (${chamados.length})', 'todos'),

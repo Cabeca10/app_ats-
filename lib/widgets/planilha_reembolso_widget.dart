@@ -5,6 +5,7 @@ import 'package:printing/printing.dart';
 import '../models/planilha_reembolso.dart';
 import '../services/planilha_pdf_service.dart';
 import '../services/planilha_reembolso_service.dart';
+import 'horizontal_scrollbar_wrapper.dart';
 
 /// Dashboard interativo da Planilha Mensal de Reembolso (Técnico e Gerente),
 /// espelhando fielmente colunas diárias, taxas e quadro resumo por categoria.
@@ -1382,8 +1383,7 @@ class _PlanilhaReembolsoWidgetState extends State<PlanilhaReembolsoWidget> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
+                HorizontalScrollbarWrapper(
                   child: DataTable(
                     headingRowColor: MaterialStateProperty.all(const Color(0xFFF8FAFC)),
                     columnSpacing: 16,
@@ -1432,8 +1432,7 @@ class _PlanilhaReembolsoWidgetState extends State<PlanilhaReembolsoWidget> {
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                 ),
                 const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
+                HorizontalScrollbarWrapper(
                   child: DataTable(
                     headingRowColor: MaterialStateProperty.all(const Color(0xFF0F172A)),
                     columnSpacing: 18,

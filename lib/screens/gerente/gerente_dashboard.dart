@@ -22,6 +22,7 @@ import '../../services/tecnicos_service.dart';
 import '../../utils/url_helper.dart';
 import '../../widgets/documentacao_pasta_dialog.dart';
 import '../../widgets/planilha_reembolso_widget.dart';
+import '../../widgets/horizontal_scrollbar_wrapper.dart';
 import '../../widgets/relatorio_gerente_dialog.dart';
 import 'chamados_list_screen.dart';
 
@@ -661,8 +662,8 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                     ),
                     const SizedBox(width: 16),
                     // Filtros por Status (Chips)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalScrollbarWrapper(
+                      padding: const EdgeInsets.only(bottom: 10),
                       child: Row(
                         children: [
                           _buildFilterChip('Todos (${todosChamados.length})', 'todos'),
@@ -1106,8 +1107,8 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                       ),
                     ),
                     const SizedBox(width: 16),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalScrollbarWrapper(
+                      padding: const EdgeInsets.only(bottom: 10),
                       child: Row(
                         children: [
                           _buildFilterChip(

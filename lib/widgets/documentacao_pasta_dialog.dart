@@ -5,6 +5,7 @@ import '../models/ats_documentacao.dart';
 import '../models/chamado.dart';
 import '../services/ats_documentacao_service.dart';
 import '../services/storage_url_helper.dart';
+import 'horizontal_scrollbar_wrapper.dart';
 
 /// Visualizador em formato Pasta Técnica (estilo OneNote) para o Gerente consultar
 /// as fotos, anotações por foto, notas gerais e relatórios de um chamado.
@@ -742,14 +743,17 @@ class _DocumentacaoPastaDialogState extends State<DocumentacaoPastaDialog> {
                                           ),
                                           const SizedBox(height: 6),
                                           SizedBox(
-                                            height: 230,
-                                            child: ListView.separated(
-                                              scrollDirection: Axis.horizontal,
-                                              itemCount: item.fotos.length,
-                                              separatorBuilder: (_, _) => const SizedBox(width: 10),
-                                              itemBuilder: (ctx, fotoIdx) => SizedBox(
-                                                width: 260,
-                                                child: buildFotoBox(item.fotos[fotoIdx], fotoIdx, 230),
+                                            height: 242,
+                                            child: HorizontalScrollbarBuilder(
+                                              builder: (ctx, hController) => ListView.separated(
+                                                controller: hController,
+                                                scrollDirection: Axis.horizontal,
+                                                itemCount: item.fotos.length,
+                                                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                                                itemBuilder: (ctx, fotoIdx) => SizedBox(
+                                                  width: 260,
+                                                  child: buildFotoBox(item.fotos[fotoIdx], fotoIdx, 230),
+                                                ),
                                               ),
                                             ),
                                           ),

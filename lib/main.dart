@@ -116,6 +116,13 @@ class MyApp extends StatelessWidget {
         ),
         useMaterial3: true,
         fontFamily: 'Roboto',
+        scrollbarTheme: ScrollbarThemeData(
+          thumbVisibility: WidgetStateProperty.all(true),
+          trackVisibility: WidgetStateProperty.all(true),
+          interactive: true,
+          thickness: WidgetStateProperty.all(8),
+          radius: const Radius.circular(6),
+        ),
       ),
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
