@@ -1223,7 +1223,7 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
                                           ElevatedButton.icon(
                                             onPressed: () => _abrirAtendimento(ticket),
                                             icon: const Icon(Icons.handyman_outlined, size: 16),
-                                            label: Text(ticket.status == 'Pendente' ? 'Iniciar Atendimento' : 'Continuar Atendimento'),
+                                            label: Text(ticket.status == 'Pendente' ? 'Iniciar Atendimento' : 'Relatório'),
                                             style: ElevatedButton.styleFrom(
                                               backgroundColor: const Color(0xFF0A369D),
                                               foregroundColor: Colors.white,
