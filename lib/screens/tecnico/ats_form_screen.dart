@@ -1590,116 +1590,186 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         }
       }
 
-      adicionarDestinoWhats('cliente', 'Enviar p/ Cliente', whatsappDigitado);
-      adicionarDestinoWhats('contato2', 'Enviar p/ 2º Contato', whatsappContato2Digitado);
-      adicionarDestinoWhats('tecnico', 'Enviar p/ Técnico', whatsappTecnicoDigitado);
+      adicionarDestinoWhats('cliente', 'Cliente', whatsappDigitado);
+      adicionarDestinoWhats('contato2', '2º Contato', whatsappContato2Digitado);
+      adicionarDestinoWhats('tecnico', 'Técnico', whatsappTecnicoDigitado);
 
       if (!widget.isEnvioGerente && pdfUrl != null && destinosWhats.isNotEmpty) {
         final whatsGeralUri = Uri.parse(
           'https://api.whatsapp.com/send?text=${Uri.encodeComponent(msgWhats)}',
         );
+        final selecionados = <String>{};
         final enviados = <String>{};
 
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
           builder: (dlgCtx) => StatefulBuilder(
-            builder: (_, setDlgState) => AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              title: Row(
-                children: [
-                  const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 26),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Relatório Finalizado v$novaVersao',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+            builder: (_, setDlgState) {
+              final qtdSel = selecionados.length;
+              return AlertDialog(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                title: Row(
                   children: [
-                    Text(
-                      '$baseMsg$emailSuffix',
-                      style: const TextStyle(fontSize: 13, height: 1.4, color: Color(0xFF334155)),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Selecione abaixo para quem deseja enviar o PDF no WhatsApp:',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
-                    ),
-                    const SizedBox(height: 8),
-                    for (final d in destinosWhats) ...[
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          setDlgState(() => enviados.add(d.chave));
-                          try {
-                            final ok = await launchUrl(d.uri, mode: LaunchMode.externalApplication);
-                            if (!ok) {
-                              await launchUrl(d.uri, mode: LaunchMode.platformDefault);
-                            }
-                          } catch (_) {}
-                        },
-                        icon: Icon(
-                          enviados.contains(d.chave) ? Icons.check_circle : Icons.chat,
-                          size: 17,
-                        ),
-                        label: Text(
-                          '${d.titulo} (${d.numero})${enviados.contains(d.chave) ? ' ✓' : ''}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: enviados.contains(d.chave)
-                              ? const Color(0xFF15803D)
-                              : const Color(0xFF25D366),
-                          foregroundColor: Colors.white,
-                          alignment: Alignment.centerLeft,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                    ],
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        setDlgState(() => enviados.add('geral'));
-                        try {
-                          final ok = await launchUrl(whatsGeralUri, mode: LaunchMode.externalApplication);
-                          if (!ok) {
-                            await launchUrl(whatsGeralUri, mode: LaunchMode.platformDefault);
-                          }
-                        } catch (_) {}
-                      },
-                      icon: const Icon(Icons.share_outlined, size: 17),
-                      label: Text(
-                        enviados.contains('geral')
-                            ? 'Escolher no WhatsApp (Vários Contatos) ✓'
-                            : 'Escolher no WhatsApp (Vários Contatos)',
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0A369D),
-                        side: const BorderSide(color: Color(0xFF93C5FD)),
-                        alignment: Alignment.centerLeft,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 26),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Relatório Finalizado v$novaVersao',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                     ),
                   ],
                 ),
-              ),
-              actions: [
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(dlgCtx),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0A369D),
-                    foregroundColor: Colors.white,
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '$baseMsg$emailSuffix',
+                        style: const TextStyle(fontSize: 13, height: 1.4, color: Color(0xFF334155)),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Marque os contatos desejados e depois clique em Enviar WhatsApp:',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final d in destinosWhats) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          decoration: BoxDecoration(
+                            color: selecionados.contains(d.chave)
+                                ? const Color(0xFFF0FDF4)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: selecionados.contains(d.chave)
+                                  ? const Color(0xFF22C55E)
+                                  : const Color(0xFFCBD5E1),
+                            ),
+                          ),
+                          child: CheckboxListTile(
+                            value: selecionados.contains(d.chave),
+                            onChanged: (checked) {
+                              setDlgState(() {
+                                if (checked == true) {
+                                  selecionados.add(d.chave);
+                                } else {
+                                  selecionados.remove(d.chave);
+                                }
+                              });
+                            },
+                            activeColor: const Color(0xFF16A34A),
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: Text(
+                              '${d.titulo} (${d.numero})${enviados.contains(d.chave) ? ' ✓' : ''}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            secondary: TextButton(
+                              onPressed: () async {
+                                setDlgState(() => enviados.add(d.chave));
+                                try {
+                                  final ok = await launchUrl(d.uri, mode: LaunchMode.externalApplication);
+                                  if (!ok) {
+                                    await launchUrl(d.uri, mode: LaunchMode.platformDefault);
+                                  }
+                                } catch (_) {}
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFF0A369D),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text('Abrir', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      ElevatedButton.icon(
+                        onPressed: qtdSel == 0
+                            ? null
+                            : () {
+                                final alvos = destinosWhats
+                                    .where((d) => selecionados.contains(d.chave))
+                                    .toList();
+                                setDlgState(() {
+                                  for (final d in alvos) {
+                                    enviados.add(d.chave);
+                                  }
+                                });
+                                for (final d in alvos) {
+                                  launchUrl(d.uri, mode: LaunchMode.externalApplication).catchError((_) => false);
+                                }
+                              },
+                        icon: const Icon(Icons.chat, size: 17),
+                        label: Text(
+                          qtdSel == 0
+                              ? 'Selecione ao menos 1 contato acima'
+                              : 'Enviar WhatsApp ($qtdSel selecionado${qtdSel > 1 ? 's' : ''})',
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF25D366),
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: const Color(0xFFCBD5E1),
+                          disabledForegroundColor: const Color(0xFF64748B),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        ),
+                      ),
+                      if (qtdSel > 1) ...[
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Dica: se o navegador bloquear a 2ª aba automática, toque em "Abrir" ao lado do contato.',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          setDlgState(() => enviados.add('geral'));
+                          try {
+                            final ok = await launchUrl(whatsGeralUri, mode: LaunchMode.externalApplication);
+                            if (!ok) {
+                              await launchUrl(whatsGeralUri, mode: LaunchMode.platformDefault);
+                            }
+                          } catch (_) {}
+                        },
+                        icon: const Icon(Icons.share_outlined, size: 17),
+                        label: Text(
+                          enviados.contains('geral')
+                              ? 'Escolher no WhatsApp (Vários Contatos) ✓'
+                              : 'Escolher no WhatsApp (Vários Contatos)',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0A369D),
+                          side: const BorderSide(color: Color(0xFF93C5FD)),
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                      ),
+                    ],
                   ),
-                  child: const Text('Concluir'),
                 ),
-              ],
-            ),
+                actions: [
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(dlgCtx),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0A369D),
+                      foregroundColor: Colors.white,
+                    ),
+                    child: const Text('Concluir'),
+                  ),
+                ],
+              );
+            },
           ),
         );
         if (!mounted) return;
