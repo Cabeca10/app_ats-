@@ -102,6 +102,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   final _tecnicoAssinaturaNomeCtrl = TextEditingController();
   final _emailRelatorioCtrl = TextEditingController();
   final _whatsappRelatorioCtrl = TextEditingController();
+  final _whatsappContato2Ctrl = TextEditingController();
+  final _whatsappTecnicoCtrl = TextEditingController();
   int _versaoRelatorioAtual = 0;
   String? _relatorioPdfUrlAnterior;
   String? _assinaturaUrlAnterior;
@@ -373,6 +375,14 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
             offlineData['whatsapp_relatorio'].toString().trim().isNotEmpty) {
           _whatsappRelatorioCtrl.text = offlineData['whatsapp_relatorio'].toString().trim();
         }
+        if (offlineData['whatsapp_contato2'] != null &&
+            offlineData['whatsapp_contato2'].toString().trim().isNotEmpty) {
+          _whatsappContato2Ctrl.text = offlineData['whatsapp_contato2'].toString().trim();
+        }
+        if (offlineData['whatsapp_tecnico'] != null &&
+            offlineData['whatsapp_tecnico'].toString().trim().isNotEmpty) {
+          _whatsappTecnicoCtrl.text = offlineData['whatsapp_tecnico'].toString().trim();
+        }
         if (offlineData['assinatura_png_base64'] != null &&
             offlineData['assinatura_png_base64'].toString().isNotEmpty) {
           try {
@@ -403,12 +413,29 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       final client = Supabase.instance.client;
       final res = await client
           .from('usuarios')
-          .select('id, nome, email, perfil')
+          .select('id, nome, email, perfil, telefone')
           .order('nome', ascending: true);
 
       if (res.isNotEmpty && mounted) {
+        final lista = List<Map<String, dynamic>>.from(res);
+        final meuId = client.auth.currentUser?.id;
+        String? meuTelefone;
+        if (meuId != null) {
+          for (final u in lista) {
+            if (u['id']?.toString() == meuId) {
+              final tel = u['telefone']?.toString().trim();
+              if (tel != null && tel.isNotEmpty) {
+                meuTelefone = tel;
+              }
+              break;
+            }
+          }
+        }
         setState(() {
-          _listaTecnicosDisponiveis = List<Map<String, dynamic>>.from(res);
+          _listaTecnicosDisponiveis = lista;
+          if (_whatsappTecnicoCtrl.text.trim().isEmpty && meuTelefone != null) {
+            _whatsappTecnicoCtrl.text = meuTelefone;
+          }
         });
         return;
       }
@@ -703,6 +730,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       'responsavel_nome': _responsavelNomeCtrl.text.trim(),
       'email_relatorio': _emailRelatorioCtrl.text.trim(),
       'whatsapp_relatorio': _whatsappRelatorioCtrl.text.trim(),
+      'whatsapp_contato2': _whatsappContato2Ctrl.text.trim(),
+      'whatsapp_tecnico': _whatsappTecnicoCtrl.text.trim(),
       'qtd_fotos': 0,
       'tem_video': false,
       'pending_sync': true,
@@ -860,6 +889,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
     _tecnicoAssinaturaNomeCtrl.dispose();
     _emailRelatorioCtrl.dispose();
     _whatsappRelatorioCtrl.dispose();
+    _whatsappContato2Ctrl.dispose();
+    _whatsappTecnicoCtrl.dispose();
     super.dispose();
   }
 
@@ -928,6 +959,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
     }
     final String emailDigitado = _emailValido(emailRawDigitado);
     final String whatsappDigitado = _whatsappRelatorioCtrl.text.trim();
+    final String whatsappContato2Digitado = _whatsappContato2Ctrl.text.trim();
+    final String whatsappTecnicoDigitado = _whatsappTecnicoCtrl.text.trim();
     if (emailDigitado.isNotEmpty) {
       _emailCliente = emailDigitado;
     }
@@ -1074,6 +1107,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       'responsavel_nome': _responsavelNomeCtrl.text.trim(),
       'email_relatorio': _emailRelatorioCtrl.text.trim(),
       'whatsapp_relatorio': _whatsappRelatorioCtrl.text.trim(),
+      'whatsapp_contato2': _whatsappContato2Ctrl.text.trim(),
+      'whatsapp_tecnico': _whatsappTecnicoCtrl.text.trim(),
       'qtd_fotos': 0,
       'tem_video': false,
       'pending_sync': true,
@@ -1537,60 +1572,134 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
               ? 'ATS Nº $_numeroAts atualizada para Finalizado v$novaVersao (versão anterior removida)!'
               : 'ATS Nº $_numeroAts salva como Finalizado v$novaVersao!');
 
-      final digitsWhats = whatsappDigitado.replaceAll(RegExp(r'\D'), '');
-      if (!widget.isEnvioGerente && pdfUrl != null && digitsWhats.length >= 10) {
-        final ddi = digitsWhats.startsWith('55') ? digitsWhats : '55$digitsWhats';
-        final responsavel = _responsavelNomeCtrl.text.trim();
-        final msgWhats =
-            'Olá${responsavel.isNotEmpty ? " $responsavel" : ""}! Segue o Relatório de Atendimento Técnico (ATS Nº $_numeroAts - V$novaVersao) da $_razaoSocial em PDF:\n$pdfUrl';
-        final whatsUri = Uri.parse(
-          'https://api.whatsapp.com/send?phone=$ddi&text=${Uri.encodeComponent(msgWhats)}',
+      final destinosWhats = <({String chave, String titulo, String numero, Uri uri})>[];
+      final responsavel = _responsavelNomeCtrl.text.trim();
+      final msgWhats =
+          'Olá${responsavel.isNotEmpty ? " $responsavel" : ""}! Segue o Relatório de Atendimento Técnico (ATS Nº $_numeroAts - V$novaVersao) da $_razaoSocial em PDF:\n$pdfUrl';
+
+      void adicionarDestinoWhats(String chave, String titulo, String bruto) {
+        final digits = bruto.replaceAll(RegExp(r'\D'), '');
+        if (digits.length >= 10) {
+          final ddi = digits.startsWith('55') ? digits : '55$digits';
+          destinosWhats.add((
+            chave: chave,
+            titulo: titulo,
+            numero: bruto.trim(),
+            uri: Uri.parse('https://api.whatsapp.com/send?phone=$ddi&text=${Uri.encodeComponent(msgWhats)}'),
+          ));
+        }
+      }
+
+      adicionarDestinoWhats('cliente', 'Enviar p/ Cliente', whatsappDigitado);
+      adicionarDestinoWhats('contato2', 'Enviar p/ 2º Contato', whatsappContato2Digitado);
+      adicionarDestinoWhats('tecnico', 'Enviar p/ Técnico', whatsappTecnicoDigitado);
+
+      if (!widget.isEnvioGerente && pdfUrl != null && destinosWhats.isNotEmpty) {
+        final whatsGeralUri = Uri.parse(
+          'https://api.whatsapp.com/send?text=${Uri.encodeComponent(msgWhats)}',
         );
+        final enviados = <String>{};
 
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
-          builder: (dlgCtx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            title: Row(
-              children: [
-                const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 26),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Relatório Finalizado v$novaVersao',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          builder: (dlgCtx) => StatefulBuilder(
+            builder: (_, setDlgState) => AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              title: Row(
+                children: [
+                  const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 26),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Relatório Finalizado v$novaVersao',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '$baseMsg$emailSuffix',
+                      style: const TextStyle(fontSize: 13, height: 1.4, color: Color(0xFF334155)),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Selecione abaixo para quem deseja enviar o PDF no WhatsApp:',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final d in destinosWhats) ...[
+                      ElevatedButton.icon(
+                        onPressed: () async {
+                          setDlgState(() => enviados.add(d.chave));
+                          try {
+                            final ok = await launchUrl(d.uri, mode: LaunchMode.externalApplication);
+                            if (!ok) {
+                              await launchUrl(d.uri, mode: LaunchMode.platformDefault);
+                            }
+                          } catch (_) {}
+                        },
+                        icon: Icon(
+                          enviados.contains(d.chave) ? Icons.check_circle : Icons.chat,
+                          size: 17,
+                        ),
+                        label: Text(
+                          '${d.titulo} (${d.numero})${enviados.contains(d.chave) ? ' ✓' : ''}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: enviados.contains(d.chave)
+                              ? const Color(0xFF15803D)
+                              : const Color(0xFF25D366),
+                          foregroundColor: Colors.white,
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        setDlgState(() => enviados.add('geral'));
+                        try {
+                          final ok = await launchUrl(whatsGeralUri, mode: LaunchMode.externalApplication);
+                          if (!ok) {
+                            await launchUrl(whatsGeralUri, mode: LaunchMode.platformDefault);
+                          }
+                        } catch (_) {}
+                      },
+                      icon: const Icon(Icons.share_outlined, size: 17),
+                      label: Text(
+                        enviados.contains('geral')
+                            ? 'Escolher no WhatsApp (Vários Contatos) ✓'
+                            : 'Escolher no WhatsApp (Vários Contatos)',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF0A369D),
+                        side: const BorderSide(color: Color(0xFF93C5FD)),
+                        alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(dlgCtx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0A369D),
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Concluir'),
                 ),
               ],
             ),
-            content: Text(
-              '$baseMsg$emailSuffix\n\nDeseja enviar o link do PDF agora para o WhatsApp cadastrado ($whatsappDigitado)?',
-              style: const TextStyle(fontSize: 13, height: 1.4, color: Color(0xFF334155)),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dlgCtx),
-                child: const Text('Concluir'),
-              ),
-              ElevatedButton.icon(
-                onPressed: () async {
-                  Navigator.pop(dlgCtx);
-                  try {
-                    final ok = await launchUrl(whatsUri, mode: LaunchMode.externalApplication);
-                    if (!ok) {
-                      await launchUrl(whatsUri, mode: LaunchMode.platformDefault);
-                    }
-                  } catch (_) {}
-                },
-                icon: const Icon(Icons.chat, size: 17),
-                label: const Text('Enviar PDF no WhatsApp'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF25D366),
-                  foregroundColor: Colors.white,
-                ),
-              ),
-            ],
           ),
         );
         if (!mounted) return;
@@ -3456,14 +3565,46 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
           ),
           const SizedBox(height: 12),
 
-          // WhatsApp para receber o PDF do relatório final
+          // WhatsApp do Cliente (Principal)
           TextFormField(
             controller: _whatsappRelatorioCtrl,
             keyboardType: TextInputType.phone,
             decoration: InputDecoration(
-              labelText: 'WhatsApp para Receber o PDF do Relatório',
+              labelText: 'WhatsApp do Cliente (para receber o PDF)',
               hintText: 'Ex: (47) 99999-0000',
               prefixIcon: const Icon(Icons.chat_outlined, size: 19, color: Color(0xFF16A34A)),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // WhatsApp Adicional (2º Contato)
+          TextFormField(
+            controller: _whatsappContato2Ctrl,
+            keyboardType: TextInputType.phone,
+            decoration: InputDecoration(
+              labelText: 'WhatsApp Adicional (2º Contato - Opcional)',
+              hintText: 'Ex: (47) 98888-0000',
+              prefixIcon: const Icon(Icons.group_add_outlined, size: 19, color: Color(0xFF16A34A)),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // WhatsApp do Técnico (Cópia do Relatório)
+          TextFormField(
+            controller: _whatsappTecnicoCtrl,
+            keyboardType: TextInputType.phone,
+            decoration: InputDecoration(
+              labelText: 'WhatsApp do Técnico (para receber cópia - Opcional)',
+              hintText: 'Ex: (47) 97777-0000',
+              prefixIcon: const Icon(Icons.engineering_outlined, size: 19, color: Color(0xFF0A369D)),
               filled: true,
               fillColor: const Color(0xFFF8FAFC),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
