@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../main.dart';
 import '../../services/chamados_service.dart';
 import '../../services/offline_storage_service.dart';
+import '../../utils/url_helper.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -111,9 +112,14 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                       if (!formKey.currentState!.validate()) return;
                       setModalState(() => enviando = true);
                       try {
+                        if (Supabase.instance.client.auth.currentSession != null) {
+                          await Supabase.instance.client.auth.signOut();
+                        }
+                        final base = UrlHelper.baseUrl;
+                        final redirectUrl = base.isNotEmpty ? '$base/?recovery=1' : null;
                         await Supabase.instance.client.auth.resetPasswordForEmail(
                           emailCtrl.text.trim(),
-                          redirectTo: kAppBaseUrl,
+                          redirectTo: redirectUrl,
                         );
                       } catch (_) {
                         // Resposta genérica para evitar enumeração de e-mails (API-01)

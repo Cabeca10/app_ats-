@@ -10,6 +10,7 @@ import 'screens/cliente/orcamento_client_screen.dart';
 import 'services/auth_security_service.dart';
 import 'services/offline_storage_service.dart';
 import 'services/orientation_service.dart';
+import 'services/pwa_helper.dart';
 import 'services/chamados_service.dart';
 import 'services/tecnicos_service.dart';
 export 'utils/url_helper.dart' show kAppBaseUrl;
@@ -67,6 +68,18 @@ Future<void> main() async {
   }
 
   runApp(const MyApp());
+}
+
+/// Detecta se a URL inicial corresponde a retorno de redefinição de senha (PKCE ?code= ou ?recovery=1)
+bool _isRecoveryUrl(Uri uri) {
+  if (uri.queryParameters.containsKey('recovery') ||
+      uri.queryParameters.containsKey('code')) {
+    return true;
+  }
+  if (uri.hasFragment && uri.fragment.contains('type=recovery')) {
+    return true;
+  }
+  return false;
 }
 
 /// Extrai o token público de orçamento a partir da rota ou da URL do navegador (Web)
@@ -254,6 +267,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
       AppAuthState.currentUserRole = null;
     });
     _session = Supabase.instance.client.auth.currentSession;
+    final bool openedFromRecoveryLink = _isRecoveryUrl(Uri.base);
+    if (openedFromRecoveryLink && _session != null) {
+      _isPasswordRecovery = true;
+      clearAuthParamsFromAddressBar();
+    }
     if (_session?.user != null) {
       _inicializarSessao(_session!.user);
       _resetInactivityTimer();
@@ -276,6 +294,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
         TecnicosService.instance.tecnicosNotifier.value = [];
         OfflineStorageService.instance.limparCacheAoSair();
       } else if (data.event == AuthChangeEvent.passwordRecovery) {
+        clearAuthParamsFromAddressBar();
         if (mounted) {
           setState(() => _isPasswordRecovery = true);
         }
@@ -384,6 +403,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
           onCompleted: () {
             if (mounted) {
               setState(() => _isPasswordRecovery = false);
+            }
+            final u = Supabase.instance.client.auth.currentUser;
+            if (u != null) {
+              _resolverPerfilAutomatico(u);
+              ChamadosService.instance.inicializarESincronizar();
             }
           },
         );

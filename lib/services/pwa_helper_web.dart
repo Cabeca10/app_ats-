@@ -18,6 +18,9 @@ external void _clearUrlTokenFromAddressBar();
 @JS('applyNoIndexMetaTag')
 external void _applyNoIndexMetaTag();
 
+@JS('clearAuthParamsFromAddressBar')
+external void _clearAuthParamsFromAddressBar();
+
 bool promptPwaInstallation() {
   try {
     return _promptPwaInstallation();
@@ -57,5 +60,11 @@ void clearUrlTokenFromAddressBar() {
 void applyNoIndexMetaTag() {
   try {
     _applyNoIndexMetaTag();
+  } catch (_) {}
+}
+
+void clearAuthParamsFromAddressBar() {
+  try {
+    _clearAuthParamsFromAddressBar();
   } catch (_) {}
 }

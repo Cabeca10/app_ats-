@@ -10,3 +10,5 @@ void requestBrowserOrientation(String mode) {}
 void clearUrlTokenFromAddressBar() {}
 
 void applyNoIndexMetaTag() {}
+
+void clearAuthParamsFromAddressBar() {}

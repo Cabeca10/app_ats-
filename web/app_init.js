@@ -133,3 +133,21 @@ window.applyNoIndexMetaTag = function () {
     existing.setAttribute('content', 'noindex, nofollow');
   } catch (_) {}
 };
+
+// Limpa parâmetros ?code= e ?recovery= da barra de endereço após recuperação de senha
+window.clearAuthParamsFromAddressBar = function () {
+  try {
+    if (!window.history || typeof window.history.replaceState !== 'function') return;
+    var url = new URL(window.location.href);
+    var changed = false;
+    ['code', 'recovery', 'type'].forEach(function (param) {
+      if (url.searchParams.has(param)) {
+        url.searchParams.delete(param);
+        changed = true;
+      }
+    });
+    if (changed) {
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  } catch (_) {}
+};
