@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -14,17 +15,17 @@ import 'services/tecnicos_service.dart';
 export 'utils/url_helper.dart' show kAppBaseUrl;
 
 // ============================================================================
-// CONFIGURAÇÃO DO SUPABASE (REGRA DE APPSEC INEGOCIÁVEL)
-// É terminantemente PROIBIDO incluir chaves administrativas privilegiadas no frontend.
-// Inicializamos estritamente com a anonKey pública.
+// CONFIGURAÇÃO DO SUPABASE (REGRA DE APPSEC INEGOCIÁVEL - GOV-02)
+// É terminantemente PROIBIDO incluir chaves administrativas privilegiadas ou
+// fallbacks de produção hardcoded no frontend. Exige injeção via --dart-define.
 // ============================================================================
 const String kSupabaseUrl = String.fromEnvironment(
   'SUPABASE_URL',
-  defaultValue: 'https://wdjoemplqzryixixosvh.supabase.co',
+  defaultValue: '',
 );
 const String kSupabaseAnonKey = String.fromEnvironment(
   'SUPABASE_ANON_KEY',
-  defaultValue: 'sb_publishable_HRi1dpoQRwuIucisv8BhZg_aFAWm97b',
+  defaultValue: '',
 );
 
 class AppAuthState {
@@ -43,24 +44,26 @@ Future<void> main() async {
     DeviceOrientation.landscapeRight,
   ]);
 
-  // 1. Inicializa o Hive para persistência offline-first
-  await OfflineStorageService.instance.init();
-
-  // 1.1 Restaura o último perfil selecionado ('Gerente' ou 'Técnico') antes da renderização
-  final savedRole = OfflineStorageService.instance.obterPerfilSelecionado();
-  if (savedRole == 'Gerente' || savedRole == 'Técnico') {
-    AppAuthState.selectedRole = savedRole!;
+  // 1. Fail-fast se variáveis obrigatórias não foram injetadas via --dart-define
+  if (kSupabaseUrl.trim().isEmpty || kSupabaseAnonKey.trim().isEmpty) {
+    runApp(const _MissingConfigApp());
+    return;
   }
 
-  // 2. Inicializa o Supabase com estrita anon_key pública ANTES de qualquer serviço
+  // 2. Inicializa o Hive (sem carregar dados de usuário antes da confirmação de sessão)
+  await OfflineStorageService.instance.init();
+
+  // 3. Inicializa o Supabase com estrita anon_key/publishable_key pública
   try {
     await Supabase.initialize(
-      url: kSupabaseUrl,
+      url: kSupabaseUrl.trim(),
       // ignore: deprecated_member_use
-      anonKey: kSupabaseAnonKey,
+      anonKey: kSupabaseAnonKey.trim(),
     );
   } catch (e) {
-    debugPrint('Aviso na inicialização do Supabase: $e');
+    if (kDebugMode) {
+      debugPrint('Aviso na inicialização do Supabase: $e');
+    }
   }
 
   runApp(const MyApp());
@@ -195,6 +198,30 @@ class MyApp extends StatelessWidget {
   }
 }
 
+class _MissingConfigApp extends StatelessWidget {
+  const _MissingConfigApp();
+
+  @override
+  Widget build(BuildContext context) {
+    return const MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        backgroundColor: Color(0xFF0A192F),
+        body: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Configuração obrigatória ausente.\nExecute com --dart-define=SUPABASE_URL=... e --dart-define=SUPABASE_ANON_KEY=...',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 15),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class AuthWrapper extends StatefulWidget {
   const AuthWrapper({super.key});
 
@@ -207,6 +234,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
   late final StreamSubscription<AuthState> _authSubscription;
   Timer? _inactivityTimer;
   bool _initialCheckDone = false;
+  bool _isPasswordRecovery = false;
   Session? _session;
 
   void _resetInactivityTimer() {
@@ -242,10 +270,16 @@ class _AuthWrapperState extends State<AuthWrapper> {
       }
       if (data.event == AuthChangeEvent.signedOut) {
         _inactivityTimer?.cancel();
+        _isPasswordRecovery = false;
         AppAuthState.currentUserRole = null;
         ChamadosService.instance.chamadosNotifier.value = [];
         TecnicosService.instance.tecnicosNotifier.value = [];
         OfflineStorageService.instance.limparCacheAoSair();
+      } else if (data.event == AuthChangeEvent.passwordRecovery) {
+        if (mounted) {
+          setState(() => _isPasswordRecovery = true);
+        }
+        _resetInactivityTimer();
       } else if (data.session?.user != null) {
         _resetInactivityTimer();
         _resolverPerfilAutomatico(data.session!.user);
@@ -271,6 +305,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
     String? role;
     bool contaDesativada = false;
     bool consultaServidorOk = false;
+    Object? lastError;
     try {
       final row = await Supabase.instance.client
           .from('usuarios')
@@ -288,47 +323,41 @@ class _AuthWrapperState extends State<AuthWrapper> {
         contaDesativada = true;
       }
     } catch (e) {
-      await AuthSecurityService.tratarErroSessao(e);
+      lastError = e;
     }
 
-    if (contaDesativada) {
-      await AuthSecurityService.executarRemoteWipe();
+    if (!consultaServidorOk || contaDesativada || role == null || role.isEmpty) {
+      await AuthSecurityService.executarSignOutPorFalhaDePerfil(lastError);
       return;
     }
 
-    if ((role == null || role.isEmpty) && consultaServidorOk) {
-      await AuthSecurityService.executarRemoteWipe();
-      return;
-    }
-
+    await OfflineStorageService.instance.ativarUsuario(user.id);
     TecnicosService.instance.inicializarESincronizar();
 
-    if (role != null) {
-      final normalizedRole = role.toLowerCase().trim();
-      AppAuthState.currentUserRole = normalizedRole;
+    final normalizedRole = role.toLowerCase().trim();
+    AppAuthState.currentUserRole = normalizedRole;
 
-      final String novoRole;
-      if (normalizedRole == 'gerente_tecnico') {
-        // Perfil híbrido: mantém a aba selecionada pelo usuário (persistida no Hive)
-        final rolePersistida =
-            OfflineStorageService.instance.obterPerfilSelecionado();
-        final efetiva = rolePersistida ?? AppAuthState.selectedRole;
-        novoRole = (efetiva == 'Gerente') ? 'Gerente' : 'Técnico';
-      } else if (normalizedRole == 'gerente') {
-        novoRole = 'Gerente';
-      } else {
-        novoRole = 'Técnico';
-      }
+    final String novoRole;
+    if (normalizedRole == 'gerente_tecnico') {
+      // Perfil híbrido: mantém a aba selecionada pelo usuário (persistida no Hive do usuário)
+      final rolePersistida =
+          OfflineStorageService.instance.obterPerfilSelecionado();
+      final efetiva = rolePersistida ?? AppAuthState.selectedRole;
+      novoRole = (efetiva == 'Gerente') ? 'Gerente' : 'Técnico';
+    } else if (normalizedRole == 'gerente') {
+      novoRole = 'Gerente';
+    } else {
+      novoRole = 'Técnico';
+    }
 
-      await OfflineStorageService.instance.salvarPerfilSelecionado(novoRole);
+    await OfflineStorageService.instance.salvarPerfilSelecionado(novoRole);
 
-      if (mounted && AppAuthState.selectedRole != novoRole) {
-        setState(() {
-          AppAuthState.selectedRole = novoRole;
-        });
-      } else {
+    if (mounted && AppAuthState.selectedRole != novoRole) {
+      setState(() {
         AppAuthState.selectedRole = novoRole;
-      }
+      });
+    } else {
+      AppAuthState.selectedRole = novoRole;
     }
   }
 
@@ -350,6 +379,25 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
 
     if (_session != null) {
+      if (_isPasswordRecovery) {
+        return _PasswordRecoveryScreen(
+          onCompleted: () {
+            if (mounted) {
+              setState(() => _isPasswordRecovery = false);
+            }
+          },
+        );
+      }
+
+      // Fail-Closed (WEB-08): nunca renderiza dashboards sem papel confirmado pelo servidor
+      if (AppAuthState.currentUserRole == null) {
+        return const Scaffold(
+          body: Center(
+            child: CircularProgressIndicator(color: Color(0xFF0A369D)),
+          ),
+        );
+      }
+
       final Widget dashboard = AppAuthState.selectedRole == 'Gerente'
           ? GerenteDashboard(
               onLogout: () {
@@ -370,5 +418,154 @@ class _AuthWrapperState extends State<AuthWrapper> {
     } else {
       return const LoginScreen();
     }
+  }
+}
+
+class _PasswordRecoveryScreen extends StatefulWidget {
+  final VoidCallback onCompleted;
+  const _PasswordRecoveryScreen({required this.onCompleted});
+
+  @override
+  State<_PasswordRecoveryScreen> createState() => _PasswordRecoveryScreenState();
+}
+
+class _PasswordRecoveryScreenState extends State<_PasswordRecoveryScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _novaSenhaCtrl = TextEditingController();
+  final _confirmarCtrl = TextEditingController();
+  bool _obscure1 = true;
+  bool _obscure2 = true;
+  bool _salvando = false;
+
+  @override
+  void dispose() {
+    _novaSenhaCtrl.dispose();
+    _confirmarCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _salvarNovaSenha() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _salvando = true);
+    try {
+      await Supabase.instance.client.auth.updateUser(
+        UserAttributes(password: _novaSenhaCtrl.text.trim()),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Senha atualizada com sucesso!'),
+          backgroundColor: Color(0xFF10B981),
+        ),
+      );
+      widget.onCompleted();
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[PasswordRecovery] Erro ao atualizar senha: $e');
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível atualizar a senha. Tente novamente.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _salvando = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A192F),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Card(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(Icons.lock_reset_rounded, size: 44, color: Color(0xFF0A369D)),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Definir Nova Senha',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Escolha uma senha pessoal com pelo menos 10 caracteres.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                      ),
+                      const SizedBox(height: 20),
+                      TextFormField(
+                        controller: _novaSenhaCtrl,
+                        obscureText: _obscure1,
+                        decoration: InputDecoration(
+                          labelText: 'Nova Senha (mín. 10 caracteres)',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscure1 ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                            onPressed: () => setState(() => _obscure1 = !_obscure1),
+                          ),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        validator: (v) {
+                          if (v == null || v.trim().length < 10) {
+                            return 'A senha deve ter pelo menos 10 caracteres';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _confirmarCtrl,
+                        obscureText: _obscure2,
+                        decoration: InputDecoration(
+                          labelText: 'Confirmar Nova Senha',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscure2 ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                            onPressed: () => setState(() => _obscure2 = !_obscure2),
+                          ),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        validator: (v) {
+                          if ((v ?? '').trim() != _novaSenhaCtrl.text.trim()) {
+                            return 'As senhas não coincidem';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 20),
+                      ElevatedButton(
+                        onPressed: _salvando ? null : _salvarNovaSenha,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0A369D),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        child: Text(_salvando ? 'Salvando...' : 'Salvar Nova Senha'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

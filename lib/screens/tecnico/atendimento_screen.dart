@@ -199,7 +199,7 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
         if (!silencioso) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Erro ao salvar documentação: $e'),
+              content: Text('Não foi possível salvar a documentação. Tente novamente.'),
               backgroundColor: Colors.redAccent,
               behavior: SnackBarBehavior.floating,
             ),
@@ -242,7 +242,7 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao abrir câmera: $e'),
+            content: Text('Não foi possível abrir a câmera.'),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -265,7 +265,7 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao selecionar fotos da galeria: $e'),
+            content: Text('Não foi possível selecionar fotos da galeria.'),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -376,7 +376,7 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao adicionar foto(s): $e'),
+            content: Text('Não foi possível adicionar a(s) foto(s). Verifique o formato e tamanho (máx. 10 MB).'),
             backgroundColor: Colors.redAccent,
           ),
         );

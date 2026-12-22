@@ -45,6 +45,112 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     super.dispose();
   }
 
+  Future<void> _abrirModalEsqueciSenha() async {
+    final emailCtrl = TextEditingController(text: _emailController.text.trim());
+    final formKey = GlobalKey<FormState>();
+    bool enviando = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Row(
+            children: [
+              Icon(Icons.lock_reset_rounded, color: Color(0xFF0A369D)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Redefinir Senha por E-mail',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Informe o seu e-mail cadastrado. Você receberá um link seguro para criar uma nova senha.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: InputDecoration(
+                    labelText: 'E-mail cadastrado',
+                    prefixIcon: const Icon(Icons.email_outlined),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    isDense: true,
+                  ),
+                  validator: (v) {
+                    final val = (v ?? '').trim();
+                    if (val.isEmpty) return 'Informe seu e-mail';
+                    if (!RegExp(r'^[\w\-\.]+@([\w\-]+\.)+[\w\-]{2,4}$').hasMatch(val)) {
+                      return 'E-mail inválido';
+                    }
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: enviando ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton.icon(
+              onPressed: enviando
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setModalState(() => enviando = true);
+                      try {
+                        await Supabase.instance.client.auth.resetPasswordForEmail(
+                          emailCtrl.text.trim(),
+                          redirectTo: kAppBaseUrl,
+                        );
+                      } catch (_) {
+                        // Resposta genérica para evitar enumeração de e-mails (API-01)
+                      } finally {
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Se o e-mail estiver cadastrado, enviaremos um link para redefinir sua senha.',
+                              ),
+                              backgroundColor: Color(0xFF0A369D),
+                            ),
+                          );
+                        }
+                      }
+                    },
+              icon: enviando
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.send_rounded, size: 16),
+              label: Text(enviando ? 'Enviando...' : 'Enviar Link'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0A369D),
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    emailCtrl.dispose();
+  }
+
   Future<void> _handleAuth() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -95,12 +201,17 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           }
         }
 
-        if (contaDesativada) {
+        if (!consultaServidorOk || contaDesativada || role == null || role.isEmpty) {
           await Supabase.instance.client.auth.signOut();
           if (mounted) {
+            final msg = contaDesativada
+                ? 'Esta conta foi desativada pelo Gerente.'
+                : !consultaServidorOk
+                    ? 'Falha na comunicação. Não foi possível verificar o perfil no servidor.'
+                    : 'Conta sem perfil ativo liberado. Solicite acesso ao Gerente.';
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Esta conta foi desativada pelo Gerente.'),
+              SnackBar(
+                content: Text(msg),
                 backgroundColor: Colors.redAccent,
               ),
             );
@@ -108,36 +219,16 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           return;
         }
 
-        if (role == null || role.isEmpty) {
-          // Apenas appMetadata (gerenciado pelo servidor), nunca userMetadata
-          role = authRes.user!.appMetadata['role']?.toString();
-        }
+        final normalizedRole = role.toLowerCase().trim();
+        AppAuthState.currentUserRole = normalizedRole;
 
-        if ((role == null || role.isEmpty) && consultaServidorOk) {
-          await Supabase.instance.client.auth.signOut();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Conta sem perfil ativo liberado. Solicite acesso ao Gerente.'),
-                backgroundColor: Colors.redAccent,
-              ),
-            );
-          }
-          return;
-        }
-
-        if (role != null) {
-          final normalizedRole = role.toLowerCase().trim();
-          AppAuthState.currentUserRole = normalizedRole;
-
-          if (normalizedRole == 'gerente_tecnico') {
-            // Perfil híbrido: respeita a aba em que o usuário está (Gerente ou Técnico)
-            AppAuthState.selectedRole = (AppAuthState.selectedRole == 'Gerente') ? 'Gerente' : 'Técnico';
-          } else if (normalizedRole == 'gerente') {
-            AppAuthState.selectedRole = 'Gerente';
-          } else {
-            AppAuthState.selectedRole = 'Técnico';
-          }
+        if (normalizedRole == 'gerente_tecnico') {
+          // Perfil híbrido: respeita a aba em que o usuário está (Gerente ou Técnico)
+          AppAuthState.selectedRole = (AppAuthState.selectedRole == 'Gerente') ? 'Gerente' : 'Técnico';
+        } else if (normalizedRole == 'gerente') {
+          AppAuthState.selectedRole = 'Gerente';
+        } else {
+          AppAuthState.selectedRole = 'Técnico';
         }
 
         await OfflineStorageService.instance.salvarPerfilSelecionado(AppAuthState.selectedRole);
@@ -505,14 +596,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                               Align(
                                 alignment: Alignment.centerRight,
                                 child: TextButton(
-                                  onPressed: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Solicite ao Gerente a redefinição da senha em Equipe Técnica.'),
-                                        backgroundColor: Color(0xFF0A369D),
-                                      ),
-                                    );
-                                  },
+                                  onPressed: _abrirModalEsqueciSenha,
                                   style: TextButton.styleFrom(
                                     padding: EdgeInsets.zero,
                                     minimumSize: Size.zero,

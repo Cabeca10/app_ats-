@@ -7,6 +7,7 @@ import 'package:signature/signature.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../models/chamado.dart';
 import '../../services/orcamento_pdf_service.dart';
+import '../../services/pwa_helper.dart';
 
 class OrcamentoClientScreen extends StatefulWidget {
   final String token;
@@ -49,6 +50,8 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
   @override
   void initState() {
     super.initState();
+    applyNoIndexMetaTag();
+    clearUrlTokenFromAddressBar();
     _signatureController = SignatureController(
       penStrokeWidth: 2.5,
       penColor: const Color(0xFF0F172A),
@@ -322,11 +325,14 @@ class _OrcamentoClientScreenState extends State<OrcamentoClientScreen> {
         });
       }
     } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[OrcamentoClientScreen] Erro ao registrar aprovação: $e');
+      }
       if (mounted && modalAberto) {
         Navigator.of(context, rootNavigator: true).pop();
         modalAberto = false;
       }
-      _mostrarAlerta('Erro ao registrar aprovação: ${e.toString()}');
+      _mostrarAlerta('Não foi possível registrar a aprovação no momento. Tente novamente.');
     } finally {
       if (mounted) {
         setState(() {

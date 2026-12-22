@@ -8,7 +8,9 @@ const ALLOWED_ORIGINS = new Set([
 
 function getCorsHeaders(req: Request): Record<string, string> {
   const origin = (req.headers.get("origin") || "").trim();
-  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  const allowLocalhostCors = Deno.env.get("ALLOW_LOCALHOST_CORS") === "true";
+  const isLocalhost =
+    allowLocalhostCors && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
   const allowOrigin =
     ALLOWED_ORIGINS.has(origin) || isLocalhost
       ? origin
@@ -21,6 +23,75 @@ function getCorsHeaders(req: Request): Record<string, string> {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
   };
+}
+
+const MAX_PAYLOAD_BYTES = 8192;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 5;
+const ipRateLimitMap = new Map<string, number[]>();
+
+function getClientIp(req: Request): string {
+  const cfIp = req.headers.get("cf-connecting-ip");
+  if (cfIp && cfIp.trim()) return cfIp.trim();
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff && xff.trim()) return xff.split(",")[0].trim();
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp && realIp.trim()) return realIp.trim();
+  return "unknown";
+}
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const timestamps = (ipRateLimitMap.get(ip) ?? []).filter(
+    (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
+  );
+  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    ipRateLimitMap.set(ip, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  ipRateLimitMap.set(ip, timestamps);
+  return false;
+}
+
+async function verifyCaptchaIfConfigured(
+  captchaToken: string,
+  remoteIp: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const turnstileSecret = (Deno.env.get("TURNSTILE_SECRET_KEY") ?? "").trim();
+  const hcaptchaSecret = (Deno.env.get("HCAPTCHA_SECRET_KEY") ?? "").trim();
+
+  if (!turnstileSecret && !hcaptchaSecret) {
+    return { ok: true };
+  }
+
+  if (!captchaToken) {
+    return { ok: false, error: "Verificacao CAPTCHA obrigatoria." };
+  }
+
+  const verifyUrl = turnstileSecret
+    ? "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+    : "https://api.hcaptcha.com/siteverify";
+  const secret = turnstileSecret || hcaptchaSecret;
+
+  const form = new URLSearchParams({ secret, response: captchaToken });
+  if (remoteIp !== "unknown") {
+    form.set("remoteip", remoteIp);
+  }
+
+  const res = await fetch(verifyUrl, {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) {
+    return { ok: false, error: "Falha ao validar CAPTCHA." };
+  }
+  const data = (await res.json()) as { success?: boolean };
+  if (data.success !== true) {
+    return { ok: false, error: "Token CAPTCHA invalido." };
+  }
+  return { ok: true };
 }
 
 function escapeHtml(str: string): string {
@@ -58,8 +129,53 @@ serve(async (req) => {
   let claimedToken = "";
 
   try {
-    const body = await req.json().catch(() => null);
+    const clientIp = getClientIp(req);
+    if (isRateLimited(clientIp)) {
+      return new Response(
+        JSON.stringify({ error: "Muitas requisicoes. Tente novamente em instantes." }),
+        {
+          status: 429,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const contentLength = Number(req.headers.get("content-length") ?? "0");
+    if (contentLength > MAX_PAYLOAD_BYTES) {
+      return new Response(
+        JSON.stringify({ error: "Payload excede o limite permitido." }),
+        {
+          status: 413,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const rawBody = await req.text();
+    if (rawBody.length > MAX_PAYLOAD_BYTES) {
+      return new Response(
+        JSON.stringify({ error: "Payload excede o limite permitido." }),
+        {
+          status: 413,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      body = null;
+    }
+
     const token = String(body?.token ?? "").trim().toLowerCase();
+    const captchaToken = String(
+      body?.captchaToken ?? body?.cf_turnstile_response ?? "",
+    ).trim();
 
     if (
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
@@ -70,6 +186,17 @@ serve(async (req) => {
         JSON.stringify({ error: "Token de orcamento invalido." }),
         {
           status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const captchaCheck = await verifyCaptchaIfConfigured(captchaToken, clientIp);
+    if (!captchaCheck.ok) {
+      return new Response(
+        JSON.stringify({ error: captchaCheck.error ?? "Acesso negado." }),
+        {
+          status: 403,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         },
       );
@@ -304,6 +431,7 @@ serve(async (req) => {
 
     const resendResponse = await fetch("https://api.resend.com/emails", {
       method: "POST",
+      signal: AbortSignal.timeout(15000),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${resendApiKey}`,
@@ -338,9 +466,11 @@ serve(async (req) => {
       } catch (_) {}
     }
 
+    console.error("[send-orcamento-email] Erro interno:", error);
+
     return new Response(
       JSON.stringify({
-        error: error instanceof Error ? error.message : String(error),
+        error: "Erro interno ao processar o envio do comprovante.",
       }),
       {
         status: 500,

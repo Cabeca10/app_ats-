@@ -5,6 +5,7 @@ import '../models/ats_documentacao.dart';
 import '../models/chamado.dart';
 import '../services/ats_documentacao_service.dart';
 import '../services/storage_url_helper.dart';
+import '../utils/url_helper.dart';
 import 'horizontal_scrollbar_wrapper.dart';
 
 /// Visualizador em formato Pasta Técnica (estilo OneNote) para o Gerente consultar
@@ -59,7 +60,18 @@ class _DocumentacaoPastaDialogState extends State<DocumentacaoPastaDialog> {
     try {
       final resolvedUrl = await StorageUrlHelper.resolverUrlAssinada(url);
       if (resolvedUrl == null || resolvedUrl.isEmpty) return;
-      final uri = Uri.parse(resolvedUrl);
+      final uri = Uri.tryParse(resolvedUrl);
+      if (uri == null || !UrlHelper.isAllowedExternalUri(uri)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Link bloqueado por política de segurança.'),
+              backgroundColor: Color(0xFFDC2626),
+            ),
+          );
+        }
+        return;
+      }
       var launched = await launchUrl(
         uri,
         webOnlyWindowName: '_blank',

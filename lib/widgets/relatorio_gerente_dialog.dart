@@ -3,15 +3,19 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../models/chamado.dart';
+import '../models/custo_tecnico_equipe.dart';
 import '../models/dia_trabalho.dart';
 import '../models/log_horas_custos.dart';
 import '../models/relatorio_custos_gerente.dart';
 import '../services/ats_pdf_service.dart';
 import '../services/chamados_service.dart';
+import '../services/custos_equipe_service.dart';
 import '../services/offline_storage_service.dart';
+import '../services/planilha_reembolso_service.dart';
 import '../services/storage_url_helper.dart';
 
 /// Modal de fechamento de custos do atendimento preenchido pelo técnico após
@@ -20,8 +24,13 @@ import '../services/storage_url_helper.dart';
 /// de Laranja para Verde.
 class RelatorioGerenteDialog extends StatefulWidget {
   final Chamado chamado;
+  final bool isGerente;
 
-  const RelatorioGerenteDialog({super.key, required this.chamado});
+  const RelatorioGerenteDialog({
+    super.key,
+    required this.chamado,
+    this.isGerente = false,
+  });
 
   @override
   State<RelatorioGerenteDialog> createState() => _RelatorioGerenteDialogState();
@@ -32,6 +41,7 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
 
   bool _carregando = true;
   bool _salvando = false;
+  bool _baixandoPdf = false;
   bool _marcarEnviadoVerde = false;
 
   late Chamado _chamadoAtual;
@@ -62,6 +72,12 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
   final _taxaViagemCtrl = TextEditingController(text: '306.00');
 
   final _observacoesCtrl = TextEditingController();
+  final _despesasEquipeCtrl = TextEditingController(text: '0.00');
+  List<CustoTecnicoEquipe> _custosEquipe = [];
+  StatusCustosEquipeChamado? _statusEquipe;
+  String _descontoTipo = 'valor';
+  final _descontoValorCtrl = TextEditingController(text: '0.00');
+  final _descontoMotivoCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -82,6 +98,8 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
       _taxaEspecialCtrl,
       _horasViagemCtrl,
       _taxaViagemCtrl,
+      _despesasEquipeCtrl,
+      _descontoValorCtrl,
     ]) {
       ctrl.addListener(_recalcular);
     }
@@ -133,6 +151,9 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
     _horasViagemCtrl.dispose();
     _taxaViagemCtrl.dispose();
     _observacoesCtrl.dispose();
+    _despesasEquipeCtrl.dispose();
+    _descontoValorCtrl.dispose();
+    _descontoMotivoCtrl.dispose();
     super.dispose();
   }
 
@@ -245,6 +266,10 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
       _taxaEspecialCtrl.text = salvo.taxaHoraEspecial.toStringAsFixed(2);
       _horasViagemCtrl.text = salvo.horasViagem.toStringAsFixed(2);
       _taxaViagemCtrl.text = salvo.taxaHoraViagem.toStringAsFixed(2);
+      _despesasEquipeCtrl.text = salvo.despesasEquipeAdicionais.toStringAsFixed(2);
+      _descontoTipo = salvo.descontoTipo;
+      _descontoValorCtrl.text = salvo.descontoValor.toStringAsFixed(2);
+      _descontoMotivoCtrl.text = salvo.descontoMotivo ?? '';
       _observacoesCtrl.text = salvo.observacoes ?? observacoes;
     } else {
       int totalMinutosTrab = 0;
@@ -277,6 +302,22 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
       _observacoesCtrl.text = observacoes;
     }
 
+    // Carrega gastos individuais da equipe técnica e pendências
+    _custosEquipe = await CustosEquipeService.instance.carregarPorChamado(_chamadoAtual.id);
+    final statusMap = await CustosEquipeService.instance.carregarStatusPorChamados([_chamadoAtual]);
+    _statusEquipe = statusMap[_chamadoAtual.id];
+    final principalId = (_chamadoAtual.tecnicoId ?? '').trim();
+    final taxaKmAtual = _parseDouble(_taxaKmCtrl.text, _chamadoAtual.taxaKm);
+    double somaEquipeAux = 0.0;
+    for (final item in _custosEquipe) {
+      if (item.tecnicoId != principalId && !item.semGastos) {
+        somaEquipeAux += item.calcularSubtotal(taxaKm: taxaKmAtual);
+      }
+    }
+    if (somaEquipeAux > 0) {
+      _despesasEquipeCtrl.text = somaEquipeAux.toStringAsFixed(2);
+    }
+
     if (mounted) {
       setState(() {
         _marcarEnviadoVerde = _chamadoAtual.relatorioGerenteEnviado;
@@ -286,6 +327,11 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
   }
 
   RelatorioCustosGerente _construirCustosAtuais() {
+    final descontoValor =
+        widget.isGerente ? _parseDouble(_descontoValorCtrl.text) : 0.0;
+    final descontoTipo = widget.isGerente ? _descontoTipo : 'valor';
+    final descontoMotivo = widget.isGerente ? _descontoMotivoCtrl.text.trim() : null;
+
     return RelatorioCustosGerente(
       horasNormais: _parseDouble(_horasNormaisCtrl.text),
       taxaHoraNormal: _parseDouble(_taxaNormalCtrl.text, _chamadoAtual.taxaHorariaComercial),
@@ -301,9 +347,108 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
       refeicao: _parseDouble(_refeicaoCtrl.text),
       hospedagem: _parseDouble(_hospedagemCtrl.text),
       pecasOutros: _parseDouble(_pecasOutrosCtrl.text),
+      despesasEquipeAdicionais: _parseDouble(_despesasEquipeCtrl.text),
+      equipeCustosDetalhe: _custosEquipe.map((e) => e.toUpsertMap()).toList(),
+      descontoTipo: descontoTipo,
+      descontoValor: descontoValor,
+      descontoMotivo: descontoMotivo,
       observacoes: _observacoesCtrl.text.trim(),
       enviadoEm: DateTime.now(),
     );
+  }
+
+  Future<void> _visualizarOuBaixarPdf() async {
+    setState(() => _baixandoPdf = true);
+    try {
+      final custos = _construirCustosAtuais();
+      final versao = _chamadoAtual.relatorioVersao > 0 ? _chamadoAtual.relatorioVersao : 1;
+      final logHoras = LogHorasCustos(
+        id: 'preview-${DateTime.now().millisecondsSinceEpoch}',
+        idChamado: _chamadoAtual.id,
+        data: _dataReferencia,
+        horaInicio: _horaInicioRef,
+        horaFim: _horaFimRef,
+        kmRodado: custos.kmRodado,
+        pedagio: custos.pedagio,
+        refeicao: custos.refeicao,
+        hospedagem: custos.hospedagem,
+        outrosCustos: custos.pecasOutros,
+        observacoes: custos.observacoes,
+      );
+
+      final assinaturaBytes = await _obterAssinaturaPreservadaBytes();
+      final pdfBytes = await AtsPdfService.instance.gerarRelatorioAtsPdf(
+        chamado: _chamadoAtual,
+        logHoras: logHoras,
+        diasTrabalho: _diasTrabalho,
+        servicoExecutado: (_chamadoAtual.servicoExecutado != null &&
+                _chamadoAtual.servicoExecutado!.trim().isNotEmpty)
+            ? _chamadoAtual.servicoExecutado!.trim()
+            : 'Atendimento e revisão técnica industrial concluídos.',
+        assinaturaBytes: assinaturaBytes,
+        responsavelNome: (_chamadoAtual.responsavelAceiteNome != null &&
+                _chamadoAtual.responsavelAceiteNome!.trim().isNotEmpty)
+            ? _chamadoAtual.responsavelAceiteNome!.trim()
+            : (_chamadoAtual.contato ?? 'Cliente Responsável'),
+        videoUrl: _chamadoAtual.videoUrl ?? 'https://pmach.com.br/ats/video/${_chamadoAtual.numeroAts}',
+        versao: versao,
+        custosGerente: custos,
+      );
+
+      await Printing.layoutPdf(
+        onLayout: (_) => pdfBytes,
+        name: 'Relatorio_ATS_${_chamadoAtual.numeroAts}_v$versao.pdf',
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[RelatorioGerenteDialog] Erro ao gerar PDF para download: $e');
+      }
+      // Carrega gastos individuais da equipe técnica e pendências
+    _custosEquipe = await CustosEquipeService.instance.carregarPorChamado(_chamadoAtual.id);
+    final statusMap = await CustosEquipeService.instance.carregarStatusPorChamados([_chamadoAtual]);
+    _statusEquipe = statusMap[_chamadoAtual.id];
+    final principalId = (_chamadoAtual.tecnicoId ?? '').trim();
+    final taxaKmAtual = _parseDouble(_taxaKmCtrl.text, _chamadoAtual.taxaKm);
+    double somaEquipeAux = 0.0;
+    for (final item in _custosEquipe) {
+      if (item.tecnicoId != principalId && !item.semGastos) {
+        somaEquipeAux += item.calcularSubtotal(taxaKm: taxaKmAtual);
+      }
+    }
+    if (somaEquipeAux > 0) {
+      _despesasEquipeCtrl.text = somaEquipeAux.toStringAsFixed(2);
+    }
+
+    if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível gerar o PDF para visualização/download.'),
+            backgroundColor: Color(0xFFDC2626),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      // Carrega gastos individuais da equipe técnica e pendências
+    _custosEquipe = await CustosEquipeService.instance.carregarPorChamado(_chamadoAtual.id);
+    final statusMap = await CustosEquipeService.instance.carregarStatusPorChamados([_chamadoAtual]);
+    _statusEquipe = statusMap[_chamadoAtual.id];
+    final principalId = (_chamadoAtual.tecnicoId ?? '').trim();
+    final taxaKmAtual = _parseDouble(_taxaKmCtrl.text, _chamadoAtual.taxaKm);
+    double somaEquipeAux = 0.0;
+    for (final item in _custosEquipe) {
+      if (item.tecnicoId != principalId && !item.semGastos) {
+        somaEquipeAux += item.calcularSubtotal(taxaKm: taxaKmAtual);
+      }
+    }
+    if (somaEquipeAux > 0) {
+      _despesasEquipeCtrl.text = somaEquipeAux.toStringAsFixed(2);
+    }
+
+    if (mounted) {
+        setState(() => _baixandoPdf = false);
+      }
+    }
   }
 
   Future<Uint8List> _obterAssinaturaPreservadaBytes() async {
@@ -465,6 +610,9 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
         marcarComoEnviado: _chamadoAtual.relatorioGerenteEnviado || _marcarEnviadoVerde,
       );
 
+      // 5. Atualiza automaticamente as planilhas de reembolso com os gastos finalizados
+      await PlanilhaReembolsoService.instance.sincronizarPlanilhaDaAts(_chamadoAtual.id);
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -477,12 +625,31 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
       );
       Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) {
+      if (kDebugMode) {
+        debugPrint('[RelatorioGerenteDialog] Erro ao salvar relatório de custos: $e');
+      }
+      // Carrega gastos individuais da equipe técnica e pendências
+    _custosEquipe = await CustosEquipeService.instance.carregarPorChamado(_chamadoAtual.id);
+    final statusMap = await CustosEquipeService.instance.carregarStatusPorChamados([_chamadoAtual]);
+    _statusEquipe = statusMap[_chamadoAtual.id];
+    final principalId = (_chamadoAtual.tecnicoId ?? '').trim();
+    final taxaKmAtual = _parseDouble(_taxaKmCtrl.text, _chamadoAtual.taxaKm);
+    double somaEquipeAux = 0.0;
+    for (final item in _custosEquipe) {
+      if (item.tecnicoId != principalId && !item.semGastos) {
+        somaEquipeAux += item.calcularSubtotal(taxaKm: taxaKmAtual);
+      }
+    }
+    if (somaEquipeAux > 0) {
+      _despesasEquipeCtrl.text = somaEquipeAux.toStringAsFixed(2);
+    }
+
+    if (mounted) {
         setState(() => _salvando = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erro ao enviar relatório para o gerente: $e'),
-            backgroundColor: const Color(0xFFDC2626),
+          const SnackBar(
+            content: Text('Não foi possível salvar o relatório de custos. Tente novamente.'),
+            backgroundColor: Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -824,6 +991,159 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
                       ),
                       style: const TextStyle(fontSize: 12.5),
                     ),
+                    if (widget.isGerente) ...[
+                      const SizedBox(height: 14),
+                      const Row(
+                        children: [
+                          Icon(Icons.groups_outlined, size: 17, color: Color(0xFF0A369D)),
+                          SizedBox(width: 6),
+                          Text(
+                            '4. Despesas dos Demais Técnicos Alocados',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0A369D),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (_statusEquipe != null && _statusEquipe!.pendentesNomes.isNotEmpty)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF2F2),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFFCA5A5)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.warning_amber_rounded, size: 16, color: Color(0xFFDC2626)),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Pendente envio de dados/gastos de: ${_statusEquipe!.pendentesNomes.join(", ")}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFFB91C1C),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (_custosEquipe.isNotEmpty) ...[
+                        ..._custosEquipe.map((item) {
+                          final sub = item.calcularSubtotal(
+                            taxaKm: _parseDouble(_taxaKmCtrl.text, _chamadoAtual.taxaKm),
+                          );
+                          return Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    item.semGastos
+                                        ? '${item.tecnicoNome}: Sem gastos (carona)'
+                                        : '${item.tecnicoNome}: ${item.kmRodado.toStringAsFixed(1)} km | Extras: ${_currencyFormat.format(item.totalDespesasExtras)}',
+                                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)),
+                                  ),
+                                ),
+                                Text(
+                                  _currencyFormat.format(sub),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0A369D),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                        const SizedBox(height: 4),
+                      ],
+                      _buildCampoNumero(
+                        controller: _despesasEquipeCtrl,
+                        label: 'Despesas Adicionais da Equipe (R\$)',
+                        prefixText: 'R\$ ',
+                      ),
+                      const SizedBox(height: 14),
+                      const Row(
+                        children: [
+                          Icon(Icons.discount_outlined, size: 17, color: Color(0xFF0A369D)),
+                          SizedBox(width: 6),
+                          Text(
+                            '5. Desconto Comercial (Exclusivo Gerente)',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0A369D),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('Valor (R\$)'),
+                            selected: _descontoTipo == 'valor',
+                            onSelected: (_) => setState(() => _descontoTipo = 'valor'),
+                          ),
+                          const SizedBox(width: 8),
+                          ChoiceChip(
+                            label: const Text('Percentual (%)'),
+                            selected: _descontoTipo == 'percentual',
+                            onSelected: (_) => setState(() => _descontoTipo = 'percentual'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: _buildCampoNumero(
+                              controller: _descontoValorCtrl,
+                              label: _descontoTipo == 'percentual'
+                                  ? 'Desconto (%)'
+                                  : 'Desconto (R\$)',
+                              prefixText: _descontoTipo == 'valor' ? 'R\$ ' : null,
+                              suffixText: _descontoTipo == 'percentual' ? '%' : null,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 3,
+                            child: TextFormField(
+                              controller: _descontoMotivoCtrl,
+                              decoration: InputDecoration(
+                                labelText: 'Motivo do desconto (opcional)',
+                                hintText: 'Ex: Negociação comercial',
+                                filled: true,
+                                fillColor: const Color(0xFFF8FAFC),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                isDense: true,
+                              ),
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 14),
 
                     // RESUMO EM TEMPO REAL
@@ -864,6 +1184,46 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
                                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12)),
                             ],
                           ),
+                          if (custos.despesasEquipeAdicionais > 0) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Despesas Adicionais Equipe:',
+                                    style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5)),
+                                Text(_currencyFormat.format(custos.despesasEquipeAdicionais),
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12)),
+                              ],
+                            ),
+                          ],
+                          if (custos.valorDescontoCalculado > 0) ...[
+                            const Divider(color: Color(0xFF334155), height: 14),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Subtotal Bruto:',
+                                    style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5)),
+                                Text(_currencyFormat.format(custos.subtotalBruto),
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12)),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  custos.descontoTipo == 'percentual'
+                                      ? 'Desconto (${custos.descontoValor.toStringAsFixed(1)}%):'
+                                      : 'Desconto Concedido:',
+                                  style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 11.5),
+                                ),
+                                Text(
+                                  '- ${_currencyFormat.format(custos.valorDescontoCalculado)}',
+                                  style: const TextStyle(color: Color(0xFFFCA5A5), fontWeight: FontWeight.bold, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ],
                           const Divider(color: Color(0xFF334155), height: 14),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -902,11 +1262,32 @@ class _RelatorioGerenteDialogState extends State<RelatorioGerenteDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _salvando ? null : () => Navigator.pop(context, false),
+          onPressed: (_salvando || _baixandoPdf) ? null : () => Navigator.pop(context, false),
           child: const Text('Cancelar'),
         ),
+        if (widget.isGerente)
+          OutlinedButton.icon(
+            onPressed: (_carregando || _salvando || _baixandoPdf)
+                ? null
+                : _visualizarOuBaixarPdf,
+            icon: _baixandoPdf
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.picture_as_pdf_outlined, size: 17),
+            label: Text(_baixandoPdf ? 'Gerando...' : 'Visualizar / Baixar PDF'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF0A369D),
+              side: const BorderSide(color: Color(0xFF93C5FD)),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
         ElevatedButton.icon(
-          onPressed: (_carregando || _salvando) ? null : _enviarRelatorioParaGerente,
+          onPressed: (_carregando || _salvando || _baixandoPdf) ? null : _enviarRelatorioParaGerente,
           icon: _salvando
               ? const SizedBox(
                   width: 16,

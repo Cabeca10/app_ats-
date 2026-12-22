@@ -91,3 +91,45 @@ window.promptPwaInstallation = function () {
   }
   return false;
 };
+
+// WEB-06: Remove parâmetro ?token= da barra de endereço via history.replaceState
+window.clearUrlTokenFromAddressBar = function () {
+  try {
+    if (!window.history || typeof window.history.replaceState !== 'function') return;
+    var url = new URL(window.location.href);
+    var changed = false;
+    if (url.searchParams.has('token')) {
+      url.searchParams.delete('token');
+      changed = true;
+    }
+    if (url.hash && url.hash.indexOf('token=') !== -1) {
+      var hashParts = url.hash.split('?');
+      if (hashParts.length > 1) {
+        var hp = new URLSearchParams(hashParts[1]);
+        if (hp.has('token')) {
+          hp.delete('token');
+          var rest = hp.toString();
+          url.hash = rest ? (hashParts[0] + '?' + rest) : hashParts[0];
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  } catch (_) {}
+};
+
+// WEB-06: Aplica meta tag noindex em rotas públicas com token
+window.applyNoIndexMetaTag = function () {
+  try {
+    if (!document || !document.head) return;
+    var existing = document.querySelector('meta[name="robots"]');
+    if (!existing) {
+      existing = document.createElement('meta');
+      existing.setAttribute('name', 'robots');
+      document.head.appendChild(existing);
+    }
+    existing.setAttribute('content', 'noindex, nofollow');
+  } catch (_) {}
+};

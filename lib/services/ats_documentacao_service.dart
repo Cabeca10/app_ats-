@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
@@ -12,6 +13,123 @@ class AtsDocumentacaoService {
   static final AtsDocumentacaoService instance = AtsDocumentacaoService._internal();
   AtsDocumentacaoService._internal();
 
+  static const int maxUploadSizeBytes = 10 * 1024 * 1024; // 10 MB
+
+  static String? _detectarMimePorMagicBytes(Uint8List bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 && // R
+        bytes[1] == 0x49 && // I
+        bytes[2] == 0x46 && // F
+        bytes[3] == 0x46 && // F
+        bytes[8] == 0x57 && // W
+        bytes[9] == 0x45 && // E
+        bytes[10] == 0x42 && // B
+        bytes[11] == 0x50) { // P
+      return 'image/webp';
+    }
+    return null;
+  }
+
+  /// Remove metadados EXIF/GPS/texto de JPEG e PNG antes do envio (ATS-04).
+  static Uint8List _removerMetadadosExif(Uint8List bytes, String contentType) {
+    try {
+      if (contentType == 'image/jpeg') {
+        return _stripJpegMetadata(bytes);
+      }
+      if (contentType == 'image/png') {
+        return _stripPngMetadata(bytes);
+      }
+    } catch (_) {
+      // Se falhar o parser, retorna os bytes originais validados
+    }
+    return bytes;
+  }
+
+  static Uint8List _stripJpegMetadata(Uint8List bytes) {
+    if (bytes.length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
+      return bytes;
+    }
+    final out = BytesBuilder(copy: false);
+    out.add(const [0xFF, 0xD8]);
+    int i = 2;
+    while (i + 1 < bytes.length) {
+      if (bytes[i] != 0xFF) {
+        out.add(bytes.sublist(i));
+        break;
+      }
+      final marker = bytes[i + 1];
+      if (marker == 0xDA) {
+        // Start of Scan: copia todo o stream comprimido restante até EOI
+        out.add(bytes.sublist(i));
+        break;
+      }
+      if (marker == 0xD9) {
+        out.add(const [0xFF, 0xD9]);
+        break;
+      }
+      if (marker == 0x00 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01) {
+        out.add([0xFF, marker]);
+        i += 2;
+        continue;
+      }
+      if (i + 3 >= bytes.length) break;
+      final segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (segLen < 2 || i + 2 + segLen > bytes.length) {
+        out.add(bytes.sublist(i));
+        break;
+      }
+      // Remove APP1 (EXIF/XMP), APP2..APP15 e COM (0xFE)
+      final isMetadataMarker =
+          (marker >= 0xE1 && marker <= 0xEF) || marker == 0xFE;
+      if (!isMetadataMarker) {
+        out.add(bytes.sublist(i, i + 2 + segLen));
+      }
+      i += 2 + segLen;
+    }
+    return out.toBytes();
+  }
+
+  static Uint8List _stripPngMetadata(Uint8List bytes) {
+    if (bytes.length < 8) return bytes;
+    final out = BytesBuilder(copy: false);
+    out.add(bytes.sublist(0, 8));
+    int i = 8;
+    while (i + 12 <= bytes.length) {
+      final length = (bytes[i] << 24) |
+          (bytes[i + 1] << 16) |
+          (bytes[i + 2] << 8) |
+          bytes[i + 3];
+      if (length < 0 || i + 12 + length > bytes.length) {
+        out.add(bytes.sublist(i));
+        break;
+      }
+      final type = String.fromCharCodes(bytes.sublist(i + 4, i + 8));
+      const blockedChunks = {'eXIf', 'tEXt', 'zTXt', 'iTXt'};
+      if (!blockedChunks.contains(type)) {
+        out.add(bytes.sublist(i, i + 12 + length));
+      }
+      i += 12 + length;
+    }
+    return out.toBytes();
+  }
+
   /// Faz upload direto dos bytes da foto para o Supabase Storage (compatível com Web e Mobile)
   Future<String?> uploadFotoBytes({
     required String chamadoId,
@@ -19,21 +137,32 @@ class AtsDocumentacaoService {
     required String fileName,
   }) async {
     final trimmedName = fileName.trim();
-    if (trimmedName.toLowerCase().endsWith('.svg')) {
-      throw Exception('Upload de arquivos SVG é bloqueado por diretrizes de segurança.');
+    final lowerName = trimmedName.toLowerCase();
+    if (lowerName.endsWith('.svg') ||
+        lowerName.endsWith('.html') ||
+        lowerName.endsWith('.htm')) {
+      throw Exception('Tipo de arquivo bloqueado por diretrizes de segurança.');
     }
 
-    final bool isPng = (bytes.length >= 4 &&
-            bytes[0] == 0x89 &&
-            bytes[1] == 0x50 &&
-            bytes[2] == 0x4E &&
-            bytes[3] == 0x47) ||
-        trimmedName.toLowerCase().endsWith('.png');
-    final contentType = isPng ? 'image/png' : 'image/jpeg';
+    if (bytes.isEmpty || bytes.length > maxUploadSizeBytes) {
+      throw Exception('A imagem deve ter no máximo 10 MB.');
+    }
+
+    final contentType = _detectarMimePorMagicBytes(bytes);
+    if (contentType == null) {
+      throw Exception('Formato de imagem inválido. Utilize apenas PNG, JPEG ou WebP.');
+    }
+
+    final cleanBytes = _removerMetadadosExif(bytes, contentType);
+    final ext = contentType == 'image/png'
+        ? 'png'
+        : contentType == 'image/webp'
+            ? 'webp'
+            : 'jpg';
 
     var safeName = trimmedName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
     if (safeName.isEmpty) {
-      safeName = isPng ? 'foto.png' : 'foto.jpg';
+      safeName = 'foto.$ext';
     }
     final uniqueUuid = const Uuid().v4();
     final remotePath = 'documentacoes/$chamadoId/${uniqueUuid}_$safeName';
@@ -42,7 +171,7 @@ class AtsDocumentacaoService {
     try {
       await client.storage.from(StorageUrlHelper.privateBucket).uploadBinary(
             remotePath,
-            bytes,
+            cleanBytes,
             fileOptions: FileOptions(contentType: contentType, upsert: false),
           );
       return '${StorageUrlHelper.privatePrefix}$remotePath';

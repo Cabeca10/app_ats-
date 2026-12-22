@@ -13,6 +13,7 @@ import '../../models/relatorio_custos_gerente.dart';
 import '../../services/ats_pdf_service.dart';
 import '../../services/chamados_service.dart';
 import '../../services/offline_storage_service.dart';
+import '../../services/planilha_reembolso_service.dart';
 import 'tecnico_dashboard.dart';
 
 class AtsFormScreen extends StatefulWidget {
@@ -96,7 +97,9 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
 
   // 4. Assinatura e Versionamento
   late final SignatureController _signatureController;
+  late final SignatureController _tecnicoSignatureController;
   final _responsavelNomeCtrl = TextEditingController();
+  final _tecnicoAssinaturaNomeCtrl = TextEditingController();
   final _emailRelatorioCtrl = TextEditingController();
   final _whatsappRelatorioCtrl = TextEditingController();
   int _versaoRelatorioAtual = 0;
@@ -144,6 +147,11 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       penColor: const Color(0xFF0F172A),
       exportBackgroundColor: Colors.white,
     );
+    _tecnicoSignatureController = SignatureController(
+      penStrokeWidth: 3.0,
+      penColor: const Color(0xFF0F172A),
+      exportBackgroundColor: Colors.white,
+    );
     _diasPageController = PageController(viewportFraction: 0.88);
 
     // Carrega dados a partir do chamado ou ticket recebido
@@ -168,6 +176,9 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       _whatsappRelatorioCtrl.text = (c.telefone ?? '').trim();
       _relatorioPdfUrlAnterior = c.relatorioPdfUrl;
       _assinaturaUrlAnterior = c.assinaturaUrl;
+      if (_tecnicoAssinaturaNomeCtrl.text.trim().isEmpty && (c.tecnicoNome ?? '').trim().isNotEmpty) {
+        _tecnicoAssinaturaNomeCtrl.text = c.tecnicoNome!.trim();
+      }
       _relatorioGerenteEnviadoAtual = c.relatorioGerenteEnviado;
       _relatorioGerenteDataAtual = c.relatorioGerenteData;
       _custoTotalGeradoAtual = c.custoTotalGerado;
@@ -806,7 +817,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         if (!silencioso && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Rascunho salvo localmente. Aviso na nuvem: $e'),
+              content: Text('Rascunho salvo localmente. A sincronização na nuvem será tentada novamente.'),
               backgroundColor: const Color(0xFFD97706),
             ),
           );
@@ -833,6 +844,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
   void dispose() {
     _diasPageController.dispose();
     _signatureController.dispose();
+    _tecnicoSignatureController.dispose();
     _razaoSocialCtrl.dispose();
     _emailClienteCtrl.dispose();
     _enderecoCtrl.dispose();
@@ -845,6 +857,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
     _refeicaoCtrl.dispose();
     _servicoExecutadoCtrl.dispose();
     _responsavelNomeCtrl.dispose();
+    _tecnicoAssinaturaNomeCtrl.dispose();
     _emailRelatorioCtrl.dispose();
     _whatsappRelatorioCtrl.dispose();
     super.dispose();
@@ -876,6 +889,26 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Por favor, informe o nome legível de quem está assinando o relatório.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    if (_tecnicoSignatureController.isEmpty && !widget.isEnvioGerente) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Por favor, colete a assinatura do técnico antes de finalizar.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    if (_tecnicoAssinaturaNomeCtrl.text.trim().isEmpty && !widget.isEnvioGerente) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Por favor, informe o nome legível do técnico antes de finalizar.'),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -924,6 +957,11 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
       outrosCustos: _outrosCustosAnterior,
       observacoes: _observacoesLogAnterior,
     );
+
+    // Extrai imagem PNG da assinatura do técnico (quando coletada)
+    final Uint8List? assinaturaTecnicoBytes = _tecnicoSignatureController.isNotEmpty
+        ? await _tecnicoSignatureController.toPngBytes()
+        : null;
 
     // Extrai imagem PNG da nova assinatura ou reaproveita assinatura salva (ou fallback 1x1 no modo envio p/ gerente)
     Uint8List? assinaturaBytes = usandoAssinaturaNova
@@ -1221,6 +1259,8 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         servicoExecutado: _servicoExecutadoCtrl.text.trim(),
         assinaturaBytes: assinaturaBytes,
         responsavelNome: _responsavelNomeCtrl.text.trim(),
+        assinaturaTecnicoBytes: assinaturaTecnicoBytes,
+        tecnicoAssinaturaNome: _tecnicoAssinaturaNomeCtrl.text.trim(),
         videoUrl: videoUrl,
         versao: novaVersao,
         custosGerente: custosParaPdf,
@@ -1397,8 +1437,9 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         }
       }
 
-      // G. Marca sincronizado localmente
+      // G. Marca sincronizado localmente e sincroniza automaticamente as planilhas da ATS
       await OfflineStorageService.instance.marcarSincronizado(_chamadoId);
+      await PlanilhaReembolsoService.instance.sincronizarPlanilhaDaAts(_chamadoId);
 
       // H. Atualiza estado em memória (preservando defeitoRelatado e salvando servicoExecutado + relatório versionado)
       await ChamadosService.instance.finalizarChamado(
@@ -1573,7 +1614,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         setState(() => _isSubmitting = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Aviso ao sincronizar online: $e. Registro mantido localmente.'),
+            content: Text('Sem conexão com a nuvem no momento. Registro mantido localmente.'),
             backgroundColor: Colors.orange,
           ),
         );
@@ -2349,25 +2390,95 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
           ),
           const SizedBox(height: 10),
 
-          // Indicador de Paginação (Bolinhas / Dots)
+          // Controles de Navegação (Setas Esquerda/Direita + Indicador de Paginação)
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(_diasTrabalho.length + 1, (dotIdx) {
-              final isSelected = dotIdx == _diaAtualIndex;
-              final isAddCard = dotIdx == _diasTrabalho.length;
-              return AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
-                margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                height: 5,
-                width: isSelected ? 18 : 5,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? (isAddCard ? const Color(0xFF10B981) : const Color(0xFF0A369D))
-                      : const Color(0xFFCBD5E1),
-                  borderRadius: BorderRadius.circular(3),
+            children: [
+              IconButton(
+                onPressed: _diaAtualIndex > 0 && _diasPageController.hasClients
+                    ? () {
+                        _diasPageController.previousPage(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    : null,
+                tooltip: 'Dia anterior',
+                icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                style: IconButton.styleFrom(
+                  backgroundColor: _diaAtualIndex > 0
+                      ? const Color(0xFFEFF6FF)
+                      : const Color(0xFFF1F5F9),
+                  foregroundColor: const Color(0xFF0A369D),
+                  disabledForegroundColor: const Color(0xFFCBD5E1),
+                  minimumSize: const Size(38, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  side: BorderSide(
+                    color: _diaAtualIndex > 0
+                        ? const Color(0xFFBFDBFE)
+                        : const Color(0xFFE2E8F0),
+                  ),
                 ),
-              );
-            }),
+              ),
+              const SizedBox(width: 12),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: List.generate(_diasTrabalho.length + 1, (dotIdx) {
+                  final isSelected = dotIdx == _diaAtualIndex;
+                  final isAddCard = dotIdx == _diasTrabalho.length;
+                  return GestureDetector(
+                    onTap: () {
+                      if (_diasPageController.hasClients) {
+                        _diasPageController.animateToPage(
+                          dotIdx,
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      height: 6,
+                      width: isSelected ? 20 : 6,
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? (isAddCard ? const Color(0xFF10B981) : const Color(0xFF0A369D))
+                            : const Color(0xFFCBD5E1),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(width: 12),
+              IconButton(
+                onPressed: _diaAtualIndex < _diasTrabalho.length && _diasPageController.hasClients
+                    ? () {
+                        _diasPageController.nextPage(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    : null,
+                tooltip: 'Próximo dia',
+                icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+                style: IconButton.styleFrom(
+                  backgroundColor: _diaAtualIndex < _diasTrabalho.length
+                      ? const Color(0xFFEFF6FF)
+                      : const Color(0xFFF1F5F9),
+                  foregroundColor: const Color(0xFF0A369D),
+                  disabledForegroundColor: const Color(0xFFCBD5E1),
+                  minimumSize: const Size(38, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  side: BorderSide(
+                    color: _diaAtualIndex < _diasTrabalho.length
+                        ? const Color(0xFFBFDBFE)
+                        : const Color(0xFFE2E8F0),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
 
@@ -2388,7 +2499,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
                       const Icon(Icons.swipe_outlined, size: 15, color: Color(0xFF64748B)),
                       const SizedBox(width: 5),
                       Text(
-                        'Deslize para navegar (${_diasTrabalho.length} dia${_diasTrabalho.length > 1 ? "s" : ""})',
+                        'Use as setas ou deslize (${_diasTrabalho.length} dia${_diasTrabalho.length > 1 ? "s" : ""})',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
                       ),
                     ],
@@ -3105,7 +3216,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
                   },
                   icon: const Icon(Icons.edit_outlined, size: 16, color: Color(0xFF0A369D)),
                   label: const Text(
-                    'Coletar Nova Assinatura (Opcional)',
+                    'Coletar Nova Assinatura',
                     style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0A369D)),
                   ),
                 )
@@ -3192,7 +3303,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
                       });
                     },
                     icon: const Icon(Icons.draw_outlined, size: 16),
-                    label: const Text('Coletar Nova Assinatura (Opcional)'),
+                    label: const Text('Coletar Nova Assinatura'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFF0A369D),
                       side: const BorderSide(color: Color(0xFF93C5FD)),
@@ -3248,6 +3359,77 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             ),
             validator: (v) => (v == null || v.trim().isEmpty) ? 'Informe o nome do responsável' : null,
+          ),
+
+          const SizedBox(height: 22),
+          const Divider(color: Color(0xFFE2E8F0)),
+          const SizedBox(height: 14),
+
+          // Assinatura do Técnico
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.engineering_outlined, color: Color(0xFF0A369D), size: 20),
+                  SizedBox(width: 8),
+                  Text(
+                    'Assinatura do Técnico *',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                  ),
+                ],
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  _tecnicoSignatureController.clear();
+                  setState(() {});
+                },
+                icon: const Icon(Icons.cleaning_services_outlined, size: 16, color: Color(0xFF64748B)),
+                label: const Text('Limpar', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            height: 160,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Stack(
+                children: [
+                  Signature(
+                    controller: _tecnicoSignatureController,
+                    height: 160,
+                    backgroundColor: Colors.white,
+                  ),
+                  if (_tecnicoSignatureController.isEmpty)
+                    const Center(
+                      child: Text(
+                        'Toque e assine neste campo (Técnico)',
+                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _tecnicoAssinaturaNomeCtrl,
+            decoration: InputDecoration(
+              labelText: 'Nome Legível do Técnico *',
+              hintText: 'Digite o nome completo do técnico responsável',
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
+            validator: (v) => (v == null || v.trim().isEmpty) ? 'Informe o nome do técnico' : null,
           ),
           const SizedBox(height: 12),
 

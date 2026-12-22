@@ -12,6 +12,12 @@ external bool _isRunningStandalone();
 @JS('requestBrowserOrientation')
 external void _requestBrowserOrientation(JSString mode);
 
+@JS('clearUrlTokenFromAddressBar')
+external void _clearUrlTokenFromAddressBar();
+
+@JS('applyNoIndexMetaTag')
+external void _applyNoIndexMetaTag();
+
 bool promptPwaInstallation() {
   try {
     return _promptPwaInstallation();
@@ -39,5 +45,17 @@ bool isRunningStandalone() {
 void requestBrowserOrientation(String mode) {
   try {
     _requestBrowserOrientation(mode.toJS);
+  } catch (_) {}
+}
+
+void clearUrlTokenFromAddressBar() {
+  try {
+    _clearUrlTokenFromAddressBar();
+  } catch (_) {}
+}
+
+void applyNoIndexMetaTag() {
+  try {
+    _applyNoIndexMetaTag();
   } catch (_) {}
 }

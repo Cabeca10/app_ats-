@@ -16,6 +16,8 @@ import '../../services/offline_storage_service.dart';
 import '../../services/orientation_service.dart';
 import '../../services/orcamento_pdf_service.dart';
 import '../../services/pwa_helper.dart';
+import '../../utils/url_helper.dart';
+import '../../widgets/custo_tecnico_auxiliar_dialog.dart';
 import '../../widgets/planilha_reembolso_widget.dart';
 import 'package:uuid/uuid.dart';
 
@@ -1295,6 +1297,35 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
                                                 textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                                               ),
                                             ),
+                                          OutlinedButton.icon(
+                                            onPressed: () async {
+                                              final uid = Supabase.instance.client.auth.currentUser?.id ?? '';
+                                              if (uid.isEmpty) return;
+                                              final cObj = ChamadosService.instance.chamadosNotifier.value
+                                                  .where((c) => c.id == (ticket.chamadoId ?? ticket.id))
+                                                  .firstOrNull;
+                                              if (cObj == null) return;
+                                              await showDialog<bool>(
+                                                context: context,
+                                                barrierDismissible: false,
+                                                builder: (_) => CustoTecnicoAuxiliarDialog(
+                                                  chamado: cObj,
+                                                  tecnicoId: uid,
+                                                  tecnicoNome: _tecnicoNomeLogado,
+                                                ),
+                                              );
+                                            },
+                                            icon: const Icon(Icons.receipt_long_outlined, size: 15),
+                                            label: const Text('Meus Gastos (Equipe)'),
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: const Color(0xFF0A369D),
+                                              backgroundColor: const Color(0xFFEFF6FF),
+                                              side: const BorderSide(color: Color(0xFF93C5FD)),
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                              textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                            ),
+                                          ),
                                         ],
                                       ],
                                     ),
@@ -1623,6 +1654,23 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
           ),
           const SizedBox(height: 32),
 
+          // Alterar senha própria
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _abrirModalAlterarPropriaSenha(context),
+              icon: const Icon(Icons.lock_reset_rounded),
+              label: const Text('Alterar Minha Senha'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0A369D),
+                side: const BorderSide(color: Color(0xFF93C5FD)),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+
           // Sign out button
           SizedBox(
             width: double.infinity,
@@ -1645,6 +1693,167 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
         ],
       ),
     );
+  }
+
+  Future<void> _abrirModalAlterarPropriaSenha(BuildContext context) async {
+    final formKey = GlobalKey<FormState>();
+    final novaSenhaCtrl = TextEditingController();
+    final confirmarCtrl = TextEditingController();
+    bool obscure1 = true;
+    bool obscure2 = true;
+    bool salvando = false;
+    final emailAtual = Supabase.instance.client.auth.currentUser?.email ?? '';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Row(
+            children: [
+              Icon(Icons.lock_reset_rounded, color: Color(0xFF0A369D)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Alterar Minha Senha',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (emailAtual.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      'Conta: $emailAtual',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                TextFormField(
+                  controller: novaSenhaCtrl,
+                  obscureText: obscure1,
+                  decoration: InputDecoration(
+                    labelText: 'Nova Senha (mín. 10 caracteres)',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(obscure1 ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                      onPressed: () => setModalState(() => obscure1 = !obscure1),
+                    ),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                  validator: (v) {
+                    if (v == null || v.trim().length < 10) {
+                      return 'A senha deve ter pelo menos 10 caracteres';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: confirmarCtrl,
+                  obscureText: obscure2,
+                  decoration: InputDecoration(
+                    labelText: 'Confirmar Nova Senha',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(obscure2 ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                      onPressed: () => setModalState(() => obscure2 = !obscure2),
+                    ),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                  validator: (v) {
+                    if ((v ?? '').trim() != novaSenhaCtrl.text.trim()) {
+                      return 'As senhas não coincidem';
+                    }
+                    return null;
+                  },
+                ),
+                if (emailAtual.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    onPressed: salvando
+                        ? null
+                        : () async {
+                            setModalState(() => salvando = true);
+                            try {
+                              await Supabase.instance.client.auth.resetPasswordForEmail(
+                                emailAtual,
+                                redirectTo: kAppBaseUrl,
+                              );
+                            } catch (_) {}
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Link de redefinição enviado para $emailAtual.'),
+                                  backgroundColor: const Color(0xFF0A369D),
+                                ),
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.email_outlined, size: 16),
+                    label: const Text('Prefiro receber link no meu e-mail'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: salvando ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: salvando
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setModalState(() => salvando = true);
+                      try {
+                        await Supabase.instance.client.auth.updateUser(
+                          UserAttributes(password: novaSenhaCtrl.text.trim()),
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Sua senha foi atualizada com sucesso!'),
+                              backgroundColor: Color(0xFF10B981),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setModalState(() => salvando = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text('Não foi possível alterar a senha. Tente novamente.'),
+                              backgroundColor: Colors.redAccent,
+                            ),
+                          );
+                        }
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0A369D),
+                foregroundColor: Colors.white,
+              ),
+              child: Text(salvando ? 'Salvando...' : 'Salvar Nova Senha'),
+            ),
+          ],
+        ),
+      ),
+    );
+    novaSenhaCtrl.dispose();
+    confirmarCtrl.dispose();
   }
 
   void _showLogoutDialog(BuildContext context) {
@@ -1886,7 +2095,7 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao abrir relatório finalizado: $e'),
+            content: Text('Não foi possível abrir o relatório finalizado. Tente novamente.'),
             backgroundColor: Colors.redAccent,
           ),
         );

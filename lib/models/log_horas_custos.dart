@@ -16,7 +16,7 @@ class LogHorasCustos {
   final DateTime? updatedAt;
 
   /// Projeção de colunas estrita para queries otimizadas
-  static const String selectColumns = 
+  static const String selectColumns =
       'id, id_chamado, data, hora_inicio, hora_fim, km_rodado, pedagio, refeicao, hospedagem, outros_custos, observacoes, created_at, updated_at';
 
   LogHorasCustos({
@@ -36,13 +36,17 @@ class LogHorasCustos {
   });
 
   /// Total dos custos extras (pedágio + refeição + hospedagem + peças/outros)
-  double get totalDespesasExtras => pedagio + refeicao + hospedagem + outrosCustos;
+  double get totalDespesasExtras =>
+      pedagio + refeicao + hospedagem + outrosCustos;
 
   factory LogHorasCustos.fromJson(Map<String, dynamic> json) {
     return LogHorasCustos(
       id: json['id']?.toString() ?? '',
       idChamado: json['id_chamado']?.toString() ?? '',
-      data: json['data'] != null ? DateTime.parse(json['data'].toString()) : DateTime.now(),
+      data:
+          json['data'] != null
+              ? DateTime.parse(json['data'].toString())
+              : DateTime.now(),
       horaInicio: json['hora_inicio']?.toString() ?? '08:00',
       horaFim: json['hora_fim']?.toString() ?? '17:00',
       kmRodado: (json['km_rodado'] as num?)?.toDouble() ?? 0.0,
@@ -51,8 +55,14 @@ class LogHorasCustos {
       hospedagem: (json['hospedagem'] as num?)?.toDouble() ?? 0.0,
       outrosCustos: (json['outros_custos'] as num?)?.toDouble() ?? 0.0,
       observacoes: json['observacoes']?.toString(),
-      createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'].toString()) : null,
-      updatedAt: json['updated_at'] != null ? DateTime.tryParse(json['updated_at'].toString()) : null,
+      createdAt:
+          json['created_at'] != null
+              ? DateTime.tryParse(json['created_at'].toString())
+              : null,
+      updatedAt:
+          json['updated_at'] != null
+              ? DateTime.tryParse(json['updated_at'].toString())
+              : null,
     );
   }
 
@@ -60,7 +70,8 @@ class LogHorasCustos {
     return {
       'id': id,
       'id_chamado': idChamado,
-      'data': '${data.year.toString().padLeft(4, '0')}-${data.month.toString().padLeft(2, '0')}-${data.day.toString().padLeft(2, '0')}',
+      'data':
+          '${data.year.toString().padLeft(4, '0')}-${data.month.toString().padLeft(2, '0')}-${data.day.toString().padLeft(2, '0')}',
       'hora_inicio': horaInicio,
       'hora_fim': horaFim,
       'km_rodado': kmRodado,

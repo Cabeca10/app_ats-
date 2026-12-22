@@ -15,6 +15,11 @@ class RelatorioCustosGerente {
   final double refeicao;
   final double hospedagem;
   final double pecasOutros;
+  final double despesasEquipeAdicionais;
+  final List<Map<String, dynamic>> equipeCustosDetalhe;
+  final String descontoTipo; // 'valor' ou 'percentual'
+  final double descontoValor;
+  final String? descontoMotivo;
   final String? observacoes;
   final DateTime? enviadoEm;
 
@@ -33,6 +38,11 @@ class RelatorioCustosGerente {
     this.refeicao = 0.0,
     this.hospedagem = 0.0,
     this.pecasOutros = 0.0,
+    this.despesasEquipeAdicionais = 0.0,
+    this.equipeCustosDetalhe = const [],
+    this.descontoTipo = 'valor',
+    this.descontoValor = 0.0,
+    this.descontoMotivo,
     this.observacoes,
     this.enviadoEm,
   });
@@ -53,8 +63,20 @@ class RelatorioCustosGerente {
   double get subtotalDespesasExtras =>
       pedagio + refeicao + hospedagem + pecasOutros;
 
+  double get subtotalBruto =>
+      subtotalHorasTotal + subtotalKm + subtotalDespesasExtras + despesasEquipeAdicionais;
+
+  double get valorDescontoCalculado {
+    if (descontoValor <= 0) return 0.0;
+    if (descontoTipo == 'percentual') {
+      final pct = descontoValor.clamp(0.0, 100.0);
+      return subtotalBruto * (pct / 100.0);
+    }
+    return descontoValor.clamp(0.0, subtotalBruto);
+  }
+
   double get custoTotalGerado =>
-      subtotalHorasTotal + subtotalKm + subtotalDespesasExtras;
+      (subtotalBruto - valorDescontoCalculado).clamp(0.0, double.infinity);
 
   static double _parseDouble(dynamic val, [double fallback = 0.0]) {
     if (val is num) return val.toDouble();
@@ -79,13 +101,27 @@ class RelatorioCustosGerente {
       'refeicao': refeicao,
       'hospedagem': hospedagem,
       'pecas_outros': pecasOutros,
+      'despesas_equipe_adicionais': despesasEquipeAdicionais,
+      if (equipeCustosDetalhe.isNotEmpty)
+        'equipe_custos_detalhe': equipeCustosDetalhe,
+      'desconto_tipo': descontoTipo,
+      'desconto_valor': descontoValor,
+      'desconto_calculado': valorDescontoCalculado,
+      if (descontoMotivo != null && descontoMotivo!.trim().isNotEmpty)
+        'desconto_motivo': descontoMotivo!.trim(),
       'observacoes': observacoes,
       'enviado_em': enviadoEm?.toIso8601String(),
+      'subtotal_bruto': subtotalBruto,
       'custo_total_gerado': custoTotalGerado,
     };
   }
 
   factory RelatorioCustosGerente.fromMap(Map<String, dynamic> map) {
+    final rawTipo = (map['desconto_tipo'] ?? 'valor').toString().trim().toLowerCase();
+    final rawDetalhe = map['equipe_custos_detalhe'];
+    final detalheList = rawDetalhe is List
+        ? rawDetalhe.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : const <Map<String, dynamic>>[];
     return RelatorioCustosGerente(
       horasNormais: _parseDouble(map['horas_normais']),
       taxaHoraNormal: _parseDouble(map['taxa_hora_normal'], 306.0),
@@ -101,6 +137,11 @@ class RelatorioCustosGerente {
       refeicao: _parseDouble(map['refeicao']),
       hospedagem: _parseDouble(map['hospedagem']),
       pecasOutros: _parseDouble(map['pecas_outros']),
+      despesasEquipeAdicionais: _parseDouble(map['despesas_equipe_adicionais']),
+      equipeCustosDetalhe: detalheList,
+      descontoTipo: rawTipo == 'percentual' ? 'percentual' : 'valor',
+      descontoValor: _parseDouble(map['desconto_valor']),
+      descontoMotivo: map['desconto_motivo']?.toString(),
       observacoes: map['observacoes']?.toString(),
       enviadoEm: map['enviado_em'] != null
           ? DateTime.tryParse(map['enviado_em'].toString())

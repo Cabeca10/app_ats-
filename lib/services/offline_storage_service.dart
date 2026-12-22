@@ -9,26 +9,88 @@ class OfflineStorageService {
   static final OfflineStorageService instance = OfflineStorageService._internal();
   OfflineStorageService._internal();
 
-  static const String boxName = 'ats_offline_data';
+  static const String _boxPrefix = 'ats_offline_data';
   static const String _selectedRoleKey = 'auth_selected_role';
+  static const Set<String> _sensitiveKeys = {
+    'token_url',
+    'custo_total_gerado',
+    'relatorio_custos_json',
+    'taxa_horaria_comercial',
+    'taxa_horaria_extra',
+    'taxa_horaria_especial',
+    'taxa_km',
+    'valor_estimado_total',
+    'email_cliente',
+    'cliente_email',
+  };
+
   Box? _box;
+  String? _currentUserId;
+  bool _hiveInitialized = false;
+
+  String get boxName {
+    final uid = _currentUserId;
+    if (uid == null || uid.isEmpty) return _boxPrefix;
+    final safeUid = uid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return '${_boxPrefix}_$safeUid';
+  }
 
   /// Retorna a caixa segura caso esteja aberta ou nula caso contrário
   Box? get boxOrNull => (_box != null && _box!.isOpen) ? _box : null;
 
-  /// Inicializa o Hive e abre o Box de persistência offline
-  Future<void> init() async {
+  /// Inicializa o Hive e opcionalmente ativa a caixa segregada por user_id (PWA-01)
+  Future<void> init({String? userId}) async {
     try {
-      await Hive.initFlutter();
-      _box = await Hive.openBox(boxName);
-      if (kDebugMode) {
-        debugPrint('[OfflineStorage] Hive inicializado com sucesso. Box: $boxName');
+      if (!_hiveInitialized) {
+        await Hive.initFlutter();
+        _hiveInitialized = true;
+      }
+      if (userId != null && userId.trim().isNotEmpty) {
+        await ativarUsuario(userId);
       }
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[OfflineStorage] Erro ao inicializar Hive: $e');
       }
     }
+  }
+
+  /// Segrega o armazenamento local por user_id, limpando dados de outro usuário ao trocar de conta
+  Future<void> ativarUsuario(String userId) async {
+    final normalizedId = userId.trim();
+    if (normalizedId.isEmpty) return;
+    try {
+      if (!_hiveInitialized) {
+        await Hive.initFlutter();
+        _hiveInitialized = true;
+      }
+      if (_currentUserId != null && _currentUserId != normalizedId) {
+        await limparTudo();
+      }
+      // Remove caixa legada não segregada caso exista no navegador/dispositivo
+      if (await Hive.boxExists(_boxPrefix)) {
+        await Hive.deleteBoxFromDisk(_boxPrefix);
+      }
+      _currentUserId = normalizedId;
+      if (_box == null || !_box!.isOpen || _box!.name != boxName) {
+        _box = await Hive.openBox(boxName);
+      }
+      if (kDebugMode) {
+        debugPrint('[OfflineStorage] Box segregado ativo: $boxName');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[OfflineStorage] Erro ao ativar box do usuário: $e');
+      }
+    }
+  }
+
+  static Map<String, dynamic> _sanitizarDadosChamado(Map<String, dynamic> dados) {
+    final copy = Map<String, dynamic>.from(dados);
+    for (final key in _sensitiveKeys) {
+      copy.remove(key);
+    }
+    return copy;
   }
 
   Box get box {
@@ -38,14 +100,24 @@ class OfflineStorageService {
     return _box!;
   }
 
-  /// Limpa todos os dados armazenados localmente no Hive
+  /// Limpa e remove do disco todos os dados armazenados localmente no Hive (PWA-01)
   Future<void> limparTudo() async {
     try {
+      final activeName = _box?.name ?? boxName;
       if (_box != null && _box!.isOpen) {
         await _box!.clear();
+        await _box!.close();
       }
+      _box = null;
+      if (_hiveInitialized && await Hive.boxExists(activeName)) {
+        await Hive.deleteBoxFromDisk(activeName);
+      }
+      if (_hiveInitialized && await Hive.boxExists(_boxPrefix)) {
+        await Hive.deleteBoxFromDisk(_boxPrefix);
+      }
+      _currentUserId = null;
       if (kDebugMode) {
-        debugPrint('[OfflineStorage] Cache local limpo com sucesso.');
+        debugPrint('[OfflineStorage] Cache local limpo e removido com sucesso.');
       }
     } catch (e) {
       if (kDebugMode) {
@@ -59,15 +131,17 @@ class OfflineStorageService {
     await limparTudo();
   }
 
-  /// Salva ou atualiza um atendimento localmente com a flag de sincronização
+  /// Salva ou atualiza um atendimento localmente com a flag de sincronização (sem campos sensíveis)
   Future<void> salvarAtendimentoLocal({
     required String id,
     required Map<String, dynamic> dados,
     bool pendingSync = true,
   }) async {
     try {
+      if (_currentUserId == null || _currentUserId!.isEmpty) return;
       final safeBox = boxOrNull ?? await Hive.openBox(boxName);
-      final payload = Map<String, dynamic>.from(dados);
+      _box ??= safeBox;
+      final payload = _sanitizarDadosChamado(dados);
       payload['id'] = id;
       payload['pending_sync'] = pendingSync;
       payload['local_saved_at'] = DateTime.now().toIso8601String();
@@ -207,11 +281,14 @@ class OfflineStorageService {
     }
   }
 
-  /// Salva a lista de chamados atribuídos ao técnico em cache local
+  /// Salva a lista de chamados atribuídos ao técnico em cache local (minimizando PII/financeiro)
   Future<void> salvarChamadosTecnicoCache(List<Map<String, dynamic>> chamados) async {
     try {
+      if (_currentUserId == null || _currentUserId!.isEmpty) return;
       final safeBox = boxOrNull ?? await Hive.openBox(boxName);
-      await safeBox.put('cached_tecnico_chamados', chamados);
+      _box ??= safeBox;
+      final minimizados = chamados.map(_sanitizarDadosChamado).toList();
+      await safeBox.put('cached_tecnico_chamados', minimizados);
       if (kDebugMode) {
         debugPrint('[OfflineStorage] ${chamados.length} chamados do técnico salvos no cache local do Hive.');
       }
@@ -271,11 +348,21 @@ class OfflineStorageService {
     return null;
   }
 
-  /// Salva lista de técnicos cadastrados no cache do Hive
+  /// Salva lista mínima de técnicos no cache do Hive (sem contatos PII em Web/PWA)
   Future<void> salvarTecnicosCache(List<Map<String, dynamic>> tecnicos) async {
     try {
+      if (_currentUserId == null || _currentUserId!.isEmpty) return;
       final safeBox = boxOrNull ?? await Hive.openBox(boxName);
-      await safeBox.put('cached_equipe_tecnicos', tecnicos);
+      _box ??= safeBox;
+      final minimizados = tecnicos.map((t) {
+        final m = Map<String, dynamic>.from(t);
+        if (kIsWeb) {
+          m.remove('email');
+          m.remove('telefone');
+        }
+        return m;
+      }).toList();
+      await safeBox.put('cached_equipe_tecnicos', minimizados);
       if (kDebugMode) {
         debugPrint('[OfflineStorage] ${tecnicos.length} técnicos salvos no cache local.');
       }

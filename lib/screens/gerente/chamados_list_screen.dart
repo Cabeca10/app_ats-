@@ -6,11 +6,13 @@ import 'package:printing/printing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/chamado.dart';
+import '../../models/custo_tecnico_equipe.dart';
 import '../../models/dia_trabalho.dart';
 import '../../models/log_horas_custos.dart';
 import '../../models/relatorio_custos_gerente.dart';
 import '../../services/ats_pdf_service.dart';
 import '../../services/chamados_service.dart';
+import '../../services/custos_equipe_service.dart';
 import '../../services/orcamento_pdf_service.dart';
 import '../../services/tecnicos_service.dart';
 import '../../utils/url_helper.dart';
@@ -30,6 +32,24 @@ class _ChamadosListScreenState extends State<ChamadosListScreen> {
   String? _enviandoEmailChamadoId;
   String? _excluindoChamadoId;
   final _dateFormat = DateFormat('dd/MM/yyyy HH:mm');
+  Map<String, StatusCustosEquipeChamado> _statusEquipeMap = {};
+  int _lastEquipeSyncHash = 0;
+
+  Future<void> _atualizarStatusEquipe(List<Chamado> chamados) async {
+    final finalizados = chamados
+        .where((c) => c.status == ChamadoStatus.finalizado)
+        .toList();
+    if (finalizados.isEmpty) return;
+    final hash = Object.hashAll(
+      finalizados.map((c) => '${c.id}:${c.relatorioGerenteEnviado}:${c.custoTotalGerado}'),
+    );
+    if (hash == _lastEquipeSyncHash) return;
+    _lastEquipeSyncHash = hash;
+    final map = await CustosEquipeService.instance.carregarStatusPorChamados(finalizados);
+    if (mounted) {
+      setState(() => _statusEquipeMap = map);
+    }
+  }
 
   List<String> get _tecnicosDisponiveis => TecnicosService.instance.nomesTecnicos;
 
@@ -79,6 +99,9 @@ class _ChamadosListScreenState extends State<ChamadosListScreen> {
     return ValueListenableBuilder<List<Chamado>>(
       valueListenable: ChamadosService.instance.chamadosNotifier,
       builder: (context, chamados, _) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _atualizarStatusEquipe(chamados);
+        });
         final chamadosFiltrados = _filtrarChamados(chamados);
         final pendentesCount = chamados.where((c) => c.status == ChamadoStatus.aprovadoPendente).length;
         final orcamentosCount = chamados.where((c) =>
@@ -567,47 +590,60 @@ class _ChamadosListScreenState extends State<ChamadosListScreen> {
 
                 if (chamado.status == ChamadoStatus.finalizado ||
                     (chamado.relatorioPdfUrl != null && chamado.relatorioPdfUrl!.trim().isNotEmpty)) ...[
-                  Tooltip(
-                    message: chamado.relatorioGerenteEnviado
-                        ? 'Relatório p/ Gerente recebido — Pronto para cobrar o cliente'
-                        : 'Aguardando técnico atualizar KM em Relatório p/ Gerente',
-                    child: OutlinedButton.icon(
-                      onPressed: () => _visualizarRelatorioFinalizado(chamado),
-                      icon: Icon(
-                        chamado.relatorioGerenteEnviado
-                            ? Icons.picture_as_pdf_rounded
-                            : Icons.schedule_rounded,
-                        size: 16,
-                      ),
-                      label: Text(
-                        'Finalizado v${chamado.relatorioVersao > 0 ? chamado.relatorioVersao : 1}',
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: chamado.relatorioGerenteEnviado
-                            ? const Color(0xFF15803D)
-                            : const Color(0xFFC2410C),
-                        backgroundColor: chamado.relatorioGerenteEnviado
-                            ? const Color(0xFFF0FDF4)
-                            : const Color(0xFFFFF7ED),
-                        side: BorderSide(
-                          color: chamado.relatorioGerenteEnviado
-                              ? const Color(0xFF86EFAC)
-                              : const Color(0xFFFDBA74),
-                          width: 1.3,
+                  Builder(builder: (_) {
+                    final stEquipe = _statusEquipeMap[chamado.id];
+                    final todosOk = stEquipe != null
+                        ? stEquipe.todosConfirmados
+                        : chamado.relatorioGerenteEnviado;
+                    final temPendentes = stEquipe != null && stEquipe.pendentesNomes.isNotEmpty;
+                    final tooltipMsg = todosOk
+                        ? 'Relatório e gastos de toda a equipe confirmados — Pronto para faturar'
+                        : (temPendentes
+                            ? 'Aguardando técnico(s) preencherem dados/gastos: ${stEquipe.pendentesNomes.join(", ")}'
+                            : 'Aguardando técnico atualizar KM em Relatório p/ Gerente');
+                    final versaoLabel = chamado.relatorioVersao > 0 ? chamado.relatorioVersao : 1;
+                    final btnLabel = (stEquipe != null && !todosOk && stEquipe.totalAlocados > 1)
+                        ? 'Finalizado v$versaoLabel (${stEquipe.totalConfirmados}/${stEquipe.totalAlocados})'
+                        : 'Finalizado v$versaoLabel';
+                    return Tooltip(
+                      message: tooltipMsg,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _visualizarRelatorioFinalizado(chamado),
+                        icon: Icon(
+                          todosOk
+                              ? Icons.picture_as_pdf_rounded
+                              : Icons.warning_amber_rounded,
+                          size: 16,
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        label: Text(btnLabel),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: todosOk
+                              ? const Color(0xFF15803D)
+                              : (temPendentes ? const Color(0xFFDC2626) : const Color(0xFFC2410C)),
+                          backgroundColor: todosOk
+                              ? const Color(0xFFF0FDF4)
+                              : (temPendentes ? const Color(0xFFFEF2F2) : const Color(0xFFFFF7ED)),
+                          side: BorderSide(
+                            color: todosOk
+                                ? const Color(0xFF86EFAC)
+                                : (temPendentes ? const Color(0xFFFCA5A5) : const Color(0xFFFDBA74)),
+                            width: 1.3,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  }),
                   OutlinedButton.icon(
                     onPressed: () async {
                       final atualizado = await showDialog<bool>(
                         context: context,
                         barrierDismissible: false,
-                        builder: (_) => RelatorioGerenteDialog(chamado: chamado),
+                        builder: (_) => RelatorioGerenteDialog(chamado: chamado, isGerente: true),
                       );
                       if (atualizado == true && mounted) {
+                        _lastEquipeSyncHash = 0;
                         await ChamadosService.instance.recarregarChamados();
                       }
                     },
@@ -807,11 +843,14 @@ class _ChamadosListScreenState extends State<ChamadosListScreen> {
         name: 'Proposta_ATS_${chamado.numeroAts}.pdf',
       );
     } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[ChamadosList] Erro ao visualizar PDF da proposta: $e');
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erro ao visualizar PDF da proposta: $e'),
-            backgroundColor: const Color(0xFFDC2626),
+          const SnackBar(
+            content: Text('Não foi possível abrir o PDF da proposta.'),
+            backgroundColor: Color(0xFFDC2626),
           ),
         );
       }
@@ -926,11 +965,14 @@ class _ChamadosListScreenState extends State<ChamadosListScreen> {
         name: 'Relatorio_ATS_${chamado.numeroAts}_v$versao.pdf',
       );
     } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[ChamadosList] Erro ao visualizar relatório finalizado: $e');
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erro ao visualizar relatório finalizado: $e'),
-            backgroundColor: const Color(0xFFDC2626),
+          const SnackBar(
+            content: Text('Não foi possível abrir o relatório finalizado.'),
+            backgroundColor: Color(0xFFDC2626),
           ),
         );
       }
@@ -1161,12 +1203,14 @@ class _ChamadosListScreenState extends State<ChamadosListScreen> {
         );
       }
     } catch (e) {
-      debugPrint('Erro ao gerar e enviar PDF para o cliente: $e');
+      if (kDebugMode) {
+        debugPrint('Erro ao gerar e enviar PDF para o cliente: $e');
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erro ao enviar PDF: $e'),
-            backgroundColor: const Color(0xFFDC2626),
+          const SnackBar(
+            content: Text('Não foi possível enviar o PDF. Tente novamente.'),
+            backgroundColor: Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),
         );

@@ -71,3 +71,5 @@ credentials.json
 secrets/
 
 
+
+dart_defines.json

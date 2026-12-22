@@ -79,6 +79,14 @@ class AuthSecurityService {
     }
   }
 
+  /// Encerra a sessão imediatamente quando a verificação de perfil no servidor falhar (WEB-08 Fail-Closed).
+  static Future<void> executarSignOutPorFalhaDePerfil([Object? error]) async {
+    if (kDebugMode && error != null) {
+      debugPrint('[AuthSecurityService] Falha na verificação de perfil no servidor. Executando signOut Fail-Closed: $error');
+    }
+    await executarRemoteWipe();
+  }
+
   /// Verifica se um erro 401/403 indica sessão revogada ou usuário inativado
   /// e aciona o Remote Wipe imediato caso positivo.
   static Future<void> tratarErroSessao(Object error) async {

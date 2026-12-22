@@ -22,6 +22,8 @@ class AtsPdfService {
     required String servicoExecutado,
     required Uint8List assinaturaBytes,
     required String responsavelNome,
+    Uint8List? assinaturaTecnicoBytes,
+    String? tecnicoAssinaturaNome,
     String? videoUrl,
     String? fotoUrl,
     int versao = 1,
@@ -41,6 +43,13 @@ class AtsPdfService {
     }
 
     final signatureImage = pw.MemoryImage(assinaturaBytes);
+    final pw.MemoryImage? tecnicoSignatureImage =
+        (assinaturaTecnicoBytes != null && assinaturaTecnicoBytes.isNotEmpty)
+            ? pw.MemoryImage(assinaturaTecnicoBytes)
+            : null;
+    final tecnicoNomePdf = (tecnicoAssinaturaNome ?? '').trim().isNotEmpty
+        ? tecnicoAssinaturaNome!.trim()
+        : (chamado.tecnicoNome ?? '').trim();
     final dateFormat = DateFormat('dd/MM/yyyy');
     final currencyFormat = NumberFormat.currency(locale: 'pt_BR', symbol: 'R\$');
 
@@ -444,6 +453,46 @@ class AtsPdfService {
                     ),
                   ),
                 ),
+
+                // Assinatura do Técnico
+                if (tecnicoSignatureImage != null || tecnicoNomePdf.isNotEmpty) ...[
+                  pw.SizedBox(width: 10),
+                  pw.Expanded(
+                    child: pw.Container(
+                      padding: const pw.EdgeInsets.all(8),
+                      decoration: pw.BoxDecoration(
+                        border: pw.Border.all(color: PdfColor.fromInt(0xFFE2E8F0)),
+                        borderRadius: pw.BorderRadius.circular(6),
+                      ),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.center,
+                        children: [
+                          pw.Text(
+                            'ASSINATURA DO TÉCNICO',
+                            style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColor.fromInt(0xFF0A369D)),
+                          ),
+                          pw.SizedBox(height: 6),
+                          pw.Container(
+                            height: 65,
+                            child: tecnicoSignatureImage != null
+                                ? pw.Image(tecnicoSignatureImage, fit: pw.BoxFit.contain)
+                                : pw.SizedBox.shrink(),
+                          ),
+                          pw.Divider(color: PdfColor.fromInt(0xFFCBD5E1), thickness: 0.5),
+                          pw.Text(
+                            tecnicoNomePdf.isNotEmpty ? tecnicoNomePdf : 'Técnico Responsável',
+                            style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold),
+                          ),
+                          pw.Text(
+                            'Técnico Responsável pelo Atendimento.',
+                            textAlign: pw.TextAlign.center,
+                            style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ];
@@ -566,6 +615,14 @@ class AtsPdfService {
         custos.pecasOutros,
       );
     }
+    if (custos.despesasEquipeAdicionais > 0) {
+      addItem(
+        'Despesas / Deslocamento Adicional da Equipe Técnica',
+        '1 un',
+        currencyFormat.format(custos.despesasEquipeAdicionais),
+        custos.despesasEquipeAdicionais,
+      );
+    }
 
     if (rows.length == 1) {
       addItem(
@@ -573,6 +630,48 @@ class AtsPdfService {
         '-',
         currencyFormat.format(0),
         0.0,
+      );
+    }
+
+    if (custos.valorDescontoCalculado > 0) {
+      final motivo = (custos.descontoMotivo ?? '').trim();
+      final descLabel = motivo.isNotEmpty
+          ? 'Desconto Comercial ($motivo)'
+          : 'Desconto Comercial Concedido';
+      final baseLabel = custos.descontoTipo == 'percentual'
+          ? '${custos.descontoValor.toStringAsFixed(1)}%'
+          : 'Valor fixo';
+      rows.add(
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFFFEF2F2)),
+          children: [
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(5),
+              child: pw.Text(
+                descLabel,
+                style: pw.TextStyle(
+                  fontSize: 7.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColor.fromInt(0xFFB91C1C),
+                ),
+              ),
+            ),
+            _buildTd(baseLabel),
+            _buildTd('-'),
+            pw.Padding(
+              padding: const pw.EdgeInsets.all(5),
+              child: pw.Text(
+                '- ${currencyFormat.format(custos.valorDescontoCalculado)}',
+                textAlign: pw.TextAlign.right,
+                style: pw.TextStyle(
+                  fontSize: 7.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColor.fromInt(0xFFB91C1C),
+                ),
+              ),
+            ),
+          ],
+        ),
       );
     }
 

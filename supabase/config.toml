@@ -1,0 +1,8 @@
+[functions.manage-technician]
+verify_jwt = true
+
+[functions.send-ats-pdf]
+verify_jwt = true
+
+[functions.send-orcamento-email]
+verify_jwt = false

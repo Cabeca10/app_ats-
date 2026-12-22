@@ -22,11 +22,9 @@ flutter run -d chrome --web-port=59176 --dart-define=APP_BASE_URL=https://pmach-
 ```
 
 ### 3. Build de Produção Web
+Copie `dart_defines.example.json` para `dart_defines.json` (fora do Git) e preencha com os valores do ambiente alvo:
 ```bash
-flutter build web --release \
-  --dart-define=SUPABASE_URL=https://wdjoemplqzryixixosvh.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=sb_publishable_HRi1dpoQRwuIucisv8BhZg_aFAWm97b \
-  --dart-define=APP_BASE_URL=https://pmach-ats.web.app
+flutter build web --release --dart-define-from-file=dart_defines.json
 ```
 
 Consulte o arquivo [`DEPLOY_WEB_GUIA.md`](DEPLOY_WEB_GUIA.md) para detalhes sobre Firebase Hosting, Cloudflare Pages e resolução de rotas SPA.

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -985,9 +986,12 @@ class _PlanilhaReembolsoWidgetState extends State<PlanilhaReembolsoWidget> {
       await PlanilhaReembolsoService.instance.excluirItem(item.id);
       await _carregarPlanilha();
     } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[PlanilhaReembolsoWidget] Erro ao excluir item: $e');
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao excluir item: $e'), backgroundColor: const Color(0xFFDC2626)),
+          const SnackBar(content: Text('Não foi possível excluir o item. Tente novamente.'), backgroundColor: Color(0xFFDC2626)),
         );
       }
     } finally {

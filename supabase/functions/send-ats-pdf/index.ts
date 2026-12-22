@@ -16,7 +16,9 @@ const ALLOWED_ORIGINS = new Set([
 
 function getCorsHeaders(req: Request): Record<string, string> {
   const origin = (req.headers.get("origin") || "").trim();
-  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  const allowLocalhostCors = Deno.env.get("ALLOW_LOCALHOST_CORS") === "true";
+  const isLocalhost =
+    allowLocalhostCors && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
   const allowOrigin =
     ALLOWED_ORIGINS.has(origin) || isLocalhost
       ? origin
@@ -28,6 +30,33 @@ function getCorsHeaders(req: Request): Record<string, string> {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
   };
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PAYLOAD_BYTES = 16384;
+
+function normalizeAndValidatePrivPath(rawPath: string, expectedChamadoId: string): string | null {
+  let decoded = rawPath.split("?")[0].split("#")[0].replace(/^\/+/, "");
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    return null;
+  }
+  const normalized = decoded.replace(/^\/+/, "").trim();
+  if (
+    !normalized ||
+    normalized.includes("\0") ||
+    normalized.includes("\\") ||
+    normalized.includes("..")
+  ) {
+    return null;
+  }
+  const match = normalized.match(
+    /^(relatorios_ats|documentacoes)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([a-zA-Z0-9._-]+)$/i,
+  );
+  if (!match) return null;
+  if (match[2].toLowerCase() !== expectedChamadoId.toLowerCase()) return null;
+  return normalized;
 }
 
 interface SendPdfPayload {
@@ -79,6 +108,10 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  if (req.method !== "POST") {
+    return respond({ error: "Método não permitido." }, 405);
+  }
+
   try {
     // 0. Validação de autenticação via JWT
     const authHeader = req.headers.get("Authorization");
@@ -104,14 +137,42 @@ serve(async (req: Request) => {
       );
     }
 
-    const payload: SendPdfPayload = await req.json();
-    const chamadoId = payload.chamado_id || payload.chamadoId;
-    const directPdfUrl = payload.pdf_url || payload.pdfUrl;
-    const origem: "tecnico" | "gerente" = payload.origem === "tecnico" ? "tecnico" : "gerente";
-
-    if (!chamadoId) {
-      return respond({ error: "Parâmetro obrigatório ausente: chamado_id" }, 400);
+    const contentLength = Number(req.headers.get("content-length") ?? "0");
+    if (contentLength > MAX_PAYLOAD_BYTES) {
+      return respond({ error: "Payload excede o limite permitido." }, 413);
     }
+
+    const rawBody = await req.text();
+    if (rawBody.length > MAX_PAYLOAD_BYTES) {
+      return respond({ error: "Payload excede o limite permitido." }, 413);
+    }
+
+    let payload: SendPdfPayload;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return respond({ error: "Payload JSON inválido." }, 400);
+      }
+      payload = parsed as SendPdfPayload;
+    } catch {
+      return respond({ error: "Payload JSON malformado." }, 400);
+    }
+
+    const rawChamadoId = payload.chamado_id ?? payload.chamadoId;
+    const rawDirectPdfUrl = payload.pdf_url ?? payload.pdfUrl;
+    if (typeof rawChamadoId !== "string" || !UUID_REGEX.test(rawChamadoId.trim())) {
+      return respond({ error: "Parâmetro chamado_id inválido ou ausente." }, 400);
+    }
+    if (rawDirectPdfUrl !== undefined && (typeof rawDirectPdfUrl !== "string" || rawDirectPdfUrl.length > 500)) {
+      return respond({ error: "Parâmetro pdf_url inválido." }, 400);
+    }
+    if (payload.origem !== undefined && payload.origem !== "tecnico" && payload.origem !== "gerente") {
+      return respond({ error: "Parâmetro origem inválido." }, 400);
+    }
+
+    const chamadoId = rawChamadoId.trim();
+    const directPdfUrl = rawDirectPdfUrl?.trim();
+    const origem: "tecnico" | "gerente" = payload.origem === "tecnico" ? "tecnico" : "gerente";
 
     // 1. Verifica usuário ativo em public.usuarios e busca os dados do chamado
     const { data: callerRow, error: callerError } = await supabase
@@ -242,15 +303,11 @@ serve(async (req: Request) => {
 
     if (rawPdfRef) {
       if (rawPdfRef.startsWith(privateBucketPrefix) || rawPdfRef.startsWith(privateObjPrefix) || rawPdfRef.startsWith(privateHttpPrefix)) {
-        let privPath = rawPdfRef
+        const strippedPath = rawPdfRef
           .replace(privateBucketPrefix, "")
           .replace(privateObjPrefix, "")
-          .replace(privateHttpPrefix, "")
-          .split("?")[0]
-          .replace(/^\/+/, "");
-        try {
-          privPath = decodeURIComponent(privPath);
-        } catch (_) {}
+          .replace(privateHttpPrefix, "");
+        const privPath = normalizeAndValidatePrivPath(strippedPath, String(chamado.id));
 
         if (privPath) {
           try {
@@ -270,10 +327,12 @@ serve(async (req: Request) => {
           } catch (e) {
             console.warn("Aviso ao baixar PDF privado para anexo:", e);
           }
+        } else {
+          console.warn("[send-ats-pdf] Caminho privado rejeitado na validação:", strippedPath);
         }
       } else {
         try {
-          const pdfRes = await fetch(rawPdfRef);
+          const pdfRes = await fetch(rawPdfRef, { signal: AbortSignal.timeout(15000) });
           if (pdfRes.ok) {
             const pdfBuffer = await pdfRes.arrayBuffer();
             pdfBase64 = arrayBufferToBase64(pdfBuffer);
@@ -372,6 +431,7 @@ serve(async (req: Request) => {
       const hookRes = await fetch(gmailWebhookUrl, {
         method: "POST",
         redirect: "follow",
+        signal: AbortSignal.timeout(15000),
         headers: {
           "Content-Type": "text/plain;charset=utf-8",
         },
@@ -495,6 +555,7 @@ serve(async (req: Request) => {
 
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
+        signal: AbortSignal.timeout(15000),
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
           "Content-Type": "application/json",
@@ -537,10 +598,7 @@ serve(async (req: Request) => {
       503,
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro interno do servidor";
-      if (err instanceof Error) {
-        console.error("Erro na Edge Function send-ats-pdf:", err.message);
-      }
-      return respond({ success: false, emailSent: false, error: message }, 500);
+    console.error("Erro na Edge Function send-ats-pdf:", err);
+    return respond({ success: false, emailSent: false, error: "Erro interno do servidor." }, 500);
   }
 });

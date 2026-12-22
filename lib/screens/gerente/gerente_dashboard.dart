@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/ats_documentacao.dart';
 import '../../models/chamado.dart';
+import '../../models/custo_tecnico_equipe.dart';
 import '../../models/dia_trabalho.dart';
 import '../../models/log_horas_custos.dart';
 import '../../models/planilha_reembolso.dart';
@@ -15,6 +16,7 @@ import '../../models/tecnico.dart';
 import '../../services/ats_documentacao_service.dart';
 import '../../services/ats_pdf_service.dart';
 import '../../services/chamados_service.dart';
+import '../../services/custos_equipe_service.dart';
 import '../../services/orientation_service.dart';
 import '../../services/orcamento_pdf_service.dart';
 import '../../services/planilha_reembolso_service.dart';
@@ -43,6 +45,24 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
   final ScrollController _tabelaChamadosHScroll = ScrollController();
   final ScrollController _tabelaChamadosVScroll = ScrollController();
   final ScrollController _registroChamadosHScroll = ScrollController();
+  Map<String, StatusCustosEquipeChamado> _statusEquipeMap = {};
+  int _lastEquipeSyncHash = 0;
+
+  Future<void> _atualizarStatusEquipe(List<Chamado> chamados) async {
+    final finalizados = chamados
+        .where((c) => c.status == ChamadoStatus.finalizado)
+        .toList();
+    if (finalizados.isEmpty) return;
+    final hash = Object.hashAll(
+      finalizados.map((c) => '${c.id}:${c.relatorioGerenteEnviado}:${c.custoTotalGerado}'),
+    );
+    if (hash == _lastEquipeSyncHash) return;
+    _lastEquipeSyncHash = hash;
+    final map = await CustosEquipeService.instance.carregarStatusPorChamados(finalizados);
+    if (mounted) {
+      setState(() => _statusEquipeMap = map);
+    }
+  }
   final ScrollController _registroChamadosVScroll = ScrollController();
   String _filtroStatus = 'todos';
   String _buscaTexto = '';
@@ -1323,15 +1343,33 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
       );
     }
 
-    final enviadoGerente = c.relatorioGerenteEnviado;
-    final Color fg = enviadoGerente ? const Color(0xFF15803D) : const Color(0xFFC2410C);
-    final Color bg = enviadoGerente ? const Color(0xFFF0FDF4) : const Color(0xFFFFF7ED);
-    final Color border = enviadoGerente ? const Color(0xFF86EFAC) : const Color(0xFFFDBA74);
+    final stEquipe = _statusEquipeMap[c.id];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _atualizarStatusEquipe(ChamadosService.instance.chamadosNotifier.value);
+    });
+    final enviadoGerente = stEquipe != null
+        ? stEquipe.todosConfirmados
+        : c.relatorioGerenteEnviado;
+    final temPendentes = stEquipe != null && stEquipe.pendentesNomes.isNotEmpty;
+    final Color fg = enviadoGerente
+        ? const Color(0xFF15803D)
+        : (temPendentes ? const Color(0xFFDC2626) : const Color(0xFFC2410C));
+    final Color bg = enviadoGerente
+        ? const Color(0xFFF0FDF4)
+        : (temPendentes ? const Color(0xFFFEF2F2) : const Color(0xFFFFF7ED));
+    final Color border = enviadoGerente
+        ? const Color(0xFF86EFAC)
+        : (temPendentes ? const Color(0xFFFCA5A5) : const Color(0xFFFDBA74));
+    final String labelTexto = (stEquipe != null && !enviadoGerente && stEquipe.totalAlocados > 1)
+        ? 'Finalizado v$versaoRelatorio (${stEquipe.totalConfirmados}/${stEquipe.totalAlocados})'
+        : 'Finalizado v$versaoRelatorio';
 
     return Tooltip(
       message: enviadoGerente
-          ? 'Relatório p/ Gerente recebido — Pronto para cobrar o cliente'
-          : 'Aguardando técnico atualizar KM em Relatório p/ Gerente',
+          ? 'Relatório e gastos de toda a equipe confirmados — Pronto para faturar'
+          : (temPendentes
+              ? 'Aguardando técnico(s) preencherem dados/gastos: ${stEquipe.pendentesNomes.join(", ")}'
+              : 'Aguardando técnico atualizar KM em Relatório p/ Gerente'),
       child: OutlinedButton.icon(
         onPressed: _abrindoRelatorioChamadoId == c.id
             ? null
@@ -1346,13 +1384,13 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                 ),
               )
             : Icon(
-                enviadoGerente ? Icons.picture_as_pdf_rounded : Icons.schedule_rounded,
+                enviadoGerente ? Icons.picture_as_pdf_rounded : Icons.warning_amber_rounded,
                 size: 15,
               ),
         label: Text(
           _abrindoRelatorioChamadoId == c.id
               ? 'Abrindo...'
-              : 'Finalizado v$versaoRelatorio',
+              : labelTexto,
         ),
         style: OutlinedButton.styleFrom(
           foregroundColor: fg,
@@ -1404,9 +1442,10 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
     final atualizado = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => RelatorioGerenteDialog(chamado: chamado),
+      builder: (_) => RelatorioGerenteDialog(chamado: chamado, isGerente: true),
     );
     if (atualizado == true && mounted) {
+      _lastEquipeSyncHash = 0;
       await ChamadosService.instance.recarregarChamados();
     }
   }
@@ -1552,7 +1591,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao abrir PDF aprovado: $e'),
+            content: Text('Não foi possível abrir o PDF aprovado. Tente novamente.'),
             backgroundColor: const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),
@@ -1688,7 +1727,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao abrir relatório finalizado: $e'),
+            content: Text('Não foi possível abrir o relatório finalizado. Tente novamente.'),
             backgroundColor: const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),
@@ -2583,7 +2622,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                                           if (context.mounted) {
                                             ScaffoldMessenger.of(context).showSnackBar(
                                               SnackBar(
-                                                content: Text('Erro ao remover técnico: ${e.toString().replaceFirst("Exception: ", "")}'),
+                                                content: Text('Não foi possível remover o técnico. Tente novamente.'),
                                                 backgroundColor: const Color(0xFFDC2626),
                                               ),
                                             );
@@ -2857,7 +2896,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text('Erro ao criar técnico: ${e.toString().replaceFirst("Exception: ", "")}'),
+                                  content: Text('Não foi possível criar o técnico. Verifique os dados e tente novamente.'),
                                   backgroundColor: const Color(0xFFDC2626),
                                   behavior: SnackBarBehavior.floating,
                                 ),
@@ -2998,7 +3037,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Erro ao atualizar técnico: ${e.toString().replaceFirst("Exception: ", "")}'),
+                              content: Text('Não foi possível atualizar o técnico. Tente novamente.'),
                               backgroundColor: const Color(0xFFDC2626),
                             ),
                           );
@@ -3558,7 +3597,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Erro ao enviar PDF: $e'),
+            content: Text('Não foi possível enviar o PDF. Tente novamente.'),
             backgroundColor: const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),

@@ -45,13 +45,10 @@ flutter run -d chrome --web-port=59176 --dart-define=APP_BASE_URL=https://pmach-
 Para publicar o sistema de forma definitiva no domínio oficial da empresa (ex: `https://ats.pmach.com.br` ou `https://pmach-ats.web.app`):
 
 ### Passo A: Compilar a Versão Web Release
-Execute o comando com os parâmetros de produção:
+Copie `dart_defines.example.json` para `dart_defines.json` (fora do controle de versão) e execute:
 
 ```bash
-flutter build web --release \
-  --dart-define=SUPABASE_URL=https://wdjoemplqzryixixosvh.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=sb_publishable_HRi1dpoQRwuIucisv8BhZg_aFAWm97b \
-  --dart-define=APP_BASE_URL=https://ats.pmach.com.br
+flutter build web --release --dart-define-from-file=dart_defines.json
 ```
 
 ---
@@ -78,8 +75,8 @@ O projeto já conta com os arquivos pré-configurados:
 
 ## 3. Resumo das Variáveis de Ambiente Suportadas
 
-| Variável | Padrão | Descrição |
+| Variável | Exemplo / Placeholder | Descrição |
 | :--- | :--- | :--- |
-| `APP_BASE_URL` | `https://pmach-ats.web.app` | Domínio público base permanente de produção |
-| `SUPABASE_URL` | `https://wdjoemplqzryixixosvh.supabase.co` | Endpoint do Supabase |
-| `SUPABASE_ANON_KEY` | *(Chave pública de cliente)* | Chave pública anônima com RLS habilitado |
+| `APP_BASE_URL` | `https://SEU_DOMINIO.web.app` | Domínio público base permanente |
+| `SUPABASE_URL` | `https://SEU_PROJETO.supabase.co` | Endpoint do Supabase |
+| `SUPABASE_ANON_KEY` | `SUA_SUPABASE_ANON_OR_PUBLISHABLE_KEY` | Chave pública anônima com RLS habilitado |

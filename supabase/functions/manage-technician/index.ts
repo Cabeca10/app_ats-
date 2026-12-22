@@ -14,7 +14,9 @@ const ALLOWED_ORIGINS = new Set([
 
 function getCorsHeaders(req: Request): Record<string, string> {
   const origin = (req.headers.get("origin") || "").trim();
-  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  const allowLocalhostCors = Deno.env.get("ALLOW_LOCALHOST_CORS") === "true";
+  const isLocalhost =
+    allowLocalhostCors && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
   const allowOrigin =
     ALLOWED_ORIGINS.has(origin) || isLocalhost
       ? origin
@@ -26,6 +28,31 @@ function getCorsHeaders(req: Request): Record<string, string> {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
   };
+}
+
+async function revokeUserSessions(
+  supabaseUrl: string,
+  adminKey: string,
+  userId: string,
+): Promise<{ ok: boolean; status: number }> {
+  const logoutRes = await fetch(
+    `${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(userId)}/logout`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminKey}`,
+        apikey: adminKey,
+        "Content-Type": "application/json",
+      },
+      signal: AbortSignal.timeout(10000),
+    },
+  );
+  if (!logoutRes.ok && logoutRes.status !== 404) {
+    const errBody = await logoutRes.text().catch(() => "");
+    console.error(`[manage-technician] Falha ao revogar sessões (${logoutRes.status}):`, errBody);
+    return { ok: false, status: logoutRes.status };
+  }
+  return { ok: true, status: logoutRes.status };
 }
 
 function jsonResponse(body: unknown, status = 200, corsHeaders: Record<string, string>) {
@@ -205,6 +232,17 @@ serve(async (req: Request) => {
         return jsonResponse({ error: `Erro ao atualizar credenciais no Auth: ${authUpdErr.message}` }, 400, corsHeaders);
       }
 
+      if (password) {
+        const revokeRes = await revokeUserSessions(supabaseUrl, adminKey, id);
+        if (!revokeRes.ok) {
+          return jsonResponse(
+            { error: "Senha atualizada, mas falha ao revogar sessões ativas." },
+            502,
+            corsHeaders,
+          );
+        }
+      }
+
       const { data: updatedRow, error: updErr } = await supabaseAdmin
         .from("usuarios")
         .update({
@@ -265,18 +303,10 @@ serve(async (req: Request) => {
       }
 
       // 3. Revoga imediatamente todas as sessões e refresh tokens ativos via Admin Auth API
-      const logoutRes = await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(id)}/logout`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${adminKey}`,
-          apikey: adminKey,
-          "Content-Type": "application/json",
-        },
-      });
-      if (!logoutRes.ok && logoutRes.status !== 404) {
-        const errBody = await logoutRes.text().catch(() => "");
+      const revokeRes = await revokeUserSessions(supabaseUrl, adminKey, id);
+      if (!revokeRes.ok) {
         return jsonResponse(
-          { error: `Conta inativada, mas falha ao revogar sessões ativas (${logoutRes.status}): ${errBody}` },
+          { error: "Conta inativada, mas falha ao revogar sessões ativas." },
           502,
           corsHeaders,
         );
@@ -309,6 +339,9 @@ serve(async (req: Request) => {
         return jsonResponse({ error: "Apenas contas com perfil de técnico podem ser excluídas por esta função." }, 403, corsHeaders);
       }
 
+      // Revoga sessões ativas antes de excluir a conta
+      await revokeUserSessions(supabaseUrl, adminKey, id);
+
       const { error: delRowErr } = await supabaseAdmin.from("usuarios").delete().eq("id", id);
       if (delRowErr) {
         return jsonResponse({ error: `Erro ao excluir registro em public.usuarios: ${delRowErr.message}` }, 400, corsHeaders);
@@ -324,6 +357,7 @@ serve(async (req: Request) => {
 
     return jsonResponse({ error: "Ação inválida. Use create, update, deactivate ou delete." }, 400, corsHeaders);
   } catch (err) {
-    return jsonResponse({ error: `Erro interno na Edge Function: ${String(err)}` }, 500, corsHeaders);
+    console.error("[manage-technician] Erro interno:", err);
+    return jsonResponse({ error: "Erro interno no servidor." }, 500, corsHeaders);
   }
 });

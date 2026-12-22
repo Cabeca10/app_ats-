@@ -195,6 +195,26 @@ class PlanilhaReembolsoService {
     );
   }
 
+  /// Sincroniza automaticamente as planilhas de reembolso dos técnicos alocados na ATS
+  /// (técnico principal recebe despesas; demais alocados recebem apenas OS/horários com KM/despesas zerados).
+  Future<int> sincronizarPlanilhaDaAts(String chamadoId) async {
+    if (chamadoId.trim().isEmpty || chamadoId.startsWith('c-')) return 0;
+    try {
+      final res = await Supabase.instance.client.rpc(
+        'sincronizar_planilha_ats',
+        params: {'p_chamado_id': chamadoId.trim()},
+      );
+      if (res is int) return res;
+      if (res is num) return res.toInt();
+      return int.tryParse(res?.toString() ?? '') ?? 0;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[PlanilhaService] Aviso ao sincronizar planilha da ATS ($chamadoId): $e');
+      }
+      return 0;
+    }
+  }
+
   /// Importa dias trabalhados (`ats_dias_trabalho`) e custos (`log_horas_custos`) das ATS do mês
   Future<int> importarAtendimentosAtsDoMes({
     required PlanilhaReembolso planilha,
@@ -207,7 +227,7 @@ class PlanilhaReembolsoService {
     final fimIso =
         '${fimMes.year.toString().padLeft(4, '0')}-${fimMes.month.toString().padLeft(2, '0')}-${fimMes.day.toString().padLeft(2, '0')}';
 
-    // 1. Busca chamados atribuídos ao técnico (por ID ou nome como fallback legado)
+    // 1. Busca chamados atribuídos ao técnico (por ID em chamados ou em ats_dias_trabalho.tecnicos_ids)
     final chamadosRes = await client
         .from('chamados')
         .select('id, numero_ats, razao_social, tipo_atendimento, tecnico_id, tecnico2_id, id_tecnico, tecnico_nome, tecnico2_nome')
@@ -217,6 +237,34 @@ class PlanilhaReembolsoService {
     for (final raw in (chamadosRes as List)) {
       final map = Map<String, dynamic>.from(raw as Map);
       chamadosPorId[map['id'].toString()] = map;
+    }
+
+    try {
+      final diasEquipeRes = await client
+          .from('ats_dias_trabalho')
+          .select('chamado_id')
+          .contains('tecnicos_ids', [planilha.tecnicoId])
+          .gte('data', inicioIso)
+          .lte('data', fimIso);
+      final idsExtras = (diasEquipeRes as List)
+          .map((r) => (r as Map)['chamado_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty && !chamadosPorId.containsKey(id))
+          .toSet()
+          .toList();
+      if (idsExtras.isNotEmpty) {
+        final extrasRes = await client
+            .from('chamados')
+            .select('id, numero_ats, razao_social, tipo_atendimento, tecnico_id, tecnico2_id, id_tecnico, tecnico_nome, tecnico2_nome')
+            .inFilter('id', idsExtras);
+        for (final raw in (extrasRes as List)) {
+          final map = Map<String, dynamic>.from(raw as Map);
+          chamadosPorId[map['id'].toString()] = map;
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[PlanilhaService] Aviso ao buscar chamados por tecnicos_ids: $e');
+      }
     }
 
     // Fallback por nome caso haja chamados antigos sem tecnico_id preenchido
@@ -315,11 +363,16 @@ class PlanilhaReembolsoService {
       final chave = '${cId}_$diaIso';
       if (!chavesExistentes.add(chave)) continue;
 
+      final principalId = (chamado['tecnico_id']?.toString().isNotEmpty == true)
+          ? chamado['tecnico_id'].toString()
+          : (chamado['id_tecnico']?.toString() ?? '');
+      final isPrincipal = principalId.isEmpty || principalId == planilha.tecnicoId;
+
       final logsDia = logsPorChamadoData[chave];
       double km = 0.0;
       double pedagio = 0.0;
       double refeicao = 0.0;
-      if (logsDia != null && logsDia.isNotEmpty) {
+      if (isPrincipal && logsDia != null && logsDia.isNotEmpty) {
         for (final log in logsDia) {
           km += (log['km_rodado'] as num?)?.toDouble() ?? 0.0;
           pedagio += (log['pedagio'] as num?)?.toDouble() ?? 0.0;
