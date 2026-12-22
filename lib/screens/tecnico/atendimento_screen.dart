@@ -568,6 +568,7 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
+      endDrawer: _buildAtendimentoDrawer(),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -613,6 +614,35 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
               tooltip: 'Salvar Anotações',
               onPressed: _salvandoDoc ? null : () => _salvarDocumentacao(silencioso: false),
             ),
+          Builder(
+            builder: (ctx) => Padding(
+              padding: const EdgeInsets.only(left: 4, right: 12, top: 8, bottom: 8),
+              child: Tooltip(
+                message: 'Abrir Menu do Atendimento',
+                child: InkWell(
+                  onTap: () => Scaffold.of(ctx).openEndDrawer(),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: const Color(0xFFBFDBFE),
+                        width: 2.2,
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.menu_rounded,
+                      color: Color(0xFF0A369D),
+                      size: 24,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
       body: IndexedStack(
@@ -634,37 +664,89 @@ class _AtendimentoScreenState extends State<AtendimentoScreen> {
           _buildAbaChatIa(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) {
-          if (_currentIndex == 0 && index != 0) {
-            // Auto-salva notas ao sair da aba Documentar
-            _salvarDocumentacao(silencioso: true);
-          }
-          setState(() {
-            _currentIndex = index;
-          });
-        },
-        backgroundColor: Colors.white,
-        elevation: 8,
-        indicatorColor: const Color(0xFFDBEAFE),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.edit_note_rounded),
-            selectedIcon: Icon(Icons.edit_note_rounded, color: Color(0xFF0A369D)),
-            label: 'Documentar',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.assignment_outlined),
-            selectedIcon: Icon(Icons.assignment, color: Color(0xFF0A369D)),
-            label: 'Relatório',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.smart_toy_outlined),
-            selectedIcon: Icon(Icons.smart_toy, color: Color(0xFF0A369D)),
-            label: 'Chat IA',
-          ),
-        ],
+    );
+  }
+
+  Widget _buildAtendimentoDrawer() {
+    final itens = [
+      (icon: Icons.edit_note_rounded, activeIcon: Icons.edit_note_rounded, label: 'Documentar', index: 0),
+      (icon: Icons.assignment_outlined, activeIcon: Icons.assignment, label: 'Relatório', index: 1),
+      (icon: Icons.smart_toy_outlined, activeIcon: Icons.smart_toy, label: 'Chat IA', index: 2),
+    ];
+
+    return Drawer(
+      backgroundColor: Colors.white,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+              decoration: const BoxDecoration(
+                color: Color(0xFF0A369D),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'O.S. $_numeroAts',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$_razaoSocial • $_modeloMaquina',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFBFDBFE),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                children: itens.map((item) {
+                  final selecionado = _currentIndex == item.index;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      selected: selecionado,
+                      selectedTileColor: const Color(0xFFEFF6FF),
+                      leading: Icon(
+                        selecionado ? item.activeIcon : item.icon,
+                        color: selecionado ? const Color(0xFF0A369D) : const Color(0xFF64748B),
+                      ),
+                      title: Text(
+                        item.label,
+                        style: TextStyle(
+                          fontWeight: selecionado ? FontWeight.bold : FontWeight.w500,
+                          color: selecionado ? const Color(0xFF0A369D) : const Color(0xFF1E293B),
+                          fontSize: 14,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(context);
+                        if (_currentIndex == 0 && item.index != 0) {
+                          _salvarDocumentacao(silencioso: true);
+                        }
+                        setState(() => _currentIndex = item.index);
+                      },
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
