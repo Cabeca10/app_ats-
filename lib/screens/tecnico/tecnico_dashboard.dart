@@ -410,10 +410,33 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
+      drawer: _buildNavigationDrawer(),
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
+        leadingWidth: 56,
+        leading: Builder(
+          builder: (ctx) => Padding(
+            padding: const EdgeInsets.only(left: 12, top: 8, bottom: 8),
+            child: InkWell(
+              onTap: () => Scaffold.of(ctx).openDrawer(),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                ),
+                child: const Icon(
+                  Icons.menu_rounded,
+                  color: Color(0xFF0A369D),
+                  size: 22,
+                ),
+              ),
+            ),
+          ),
+        ),
         title: Row(
           children: [
             Container(
@@ -539,41 +562,122 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
         ),
       ),
       body: _buildBody(),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: const Color(0xFF0A369D),
-        unselectedItemColor: Colors.grey.shade500,
-        showUnselectedLabels: true,
-        selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-        unselectedLabelStyle: const TextStyle(fontSize: 12),
-        onTap: (index) {
-          setState(() {
-            _currentIndex = index;
-          });
-        },
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.assignment_outlined),
-            activeIcon: Icon(Icons.assignment),
-            label: 'Chamados',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.table_chart_outlined),
-            activeIcon: Icon(Icons.table_chart),
-            label: 'Planilhas',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.menu_book_outlined),
-            activeIcon: Icon(Icons.menu_book),
-            label: 'Manuais',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.person_outline),
-            activeIcon: Icon(Icons.person),
-            label: 'Perfil',
-          ),
-        ],
+    );
+  }
+
+  Widget _buildNavigationDrawer() {
+    final itens = [
+      (icon: Icons.assignment_outlined, activeIcon: Icons.assignment, label: 'Chamados', index: 0),
+      (icon: Icons.table_chart_outlined, activeIcon: Icons.table_chart, label: 'Planilhas', index: 1),
+      (icon: Icons.menu_book_outlined, activeIcon: Icons.menu_book, label: 'Manuais', index: 2),
+      (icon: Icons.person_outline, activeIcon: Icons.person, label: 'Perfil', index: 3),
+    ];
+
+    return Drawer(
+      backgroundColor: Colors.white,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+              decoration: const BoxDecoration(
+                color: Color(0xFF0A369D),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Image.asset(
+                      'assets/images/logo_pmach.png',
+                      height: 32,
+                      width: 32,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'ATS Serviços',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Menu do Técnico',
+                          style: TextStyle(
+                            color: Color(0xFFBFDBFE),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                children: itens.map((item) {
+                  final selecionado = _currentIndex == item.index;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      selected: selecionado,
+                      selectedTileColor: const Color(0xFFEFF6FF),
+                      leading: Icon(
+                        selecionado ? item.activeIcon : item.icon,
+                        color: selecionado ? const Color(0xFF0A369D) : const Color(0xFF64748B),
+                      ),
+                      title: Text(
+                        item.label,
+                        style: TextStyle(
+                          fontWeight: selecionado ? FontWeight.bold : FontWeight.w500,
+                          color: selecionado ? const Color(0xFF0A369D) : const Color(0xFF1E293B),
+                          fontSize: 14,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = item.index);
+                      },
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              leading: const Icon(Icons.logout, color: Color(0xFFDC2626)),
+              title: const Text(
+                'Sair da Conta',
+                style: TextStyle(
+                  color: Color(0xFFDC2626),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                _showLogoutDialog(context);
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
