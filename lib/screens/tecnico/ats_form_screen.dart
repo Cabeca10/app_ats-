@@ -1601,12 +1601,35 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
         final selecionados = <String>{};
         final enviados = <String>{};
 
+        Future<void> abrirWhatsAppComFallback(Uri uri) async {
+          try {
+            final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+            if (!ok) {
+              await launchUrl(uri, mode: LaunchMode.platformDefault);
+            }
+          } catch (_) {
+            try {
+              await launchUrl(uri, mode: LaunchMode.platformDefault);
+            } catch (_) {}
+          }
+        }
+
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
           builder: (dlgCtx) => StatefulBuilder(
             builder: (_, setDlgState) {
-              final qtdSel = selecionados.length;
+              final alvosSelecionados = destinosWhats
+                  .where((d) => selecionados.contains(d.chave))
+                  .toList();
+              final pendentes = alvosSelecionados
+                  .where((d) => !enviados.contains(d.chave))
+                  .toList();
+              final proximo = pendentes.isNotEmpty
+                  ? pendentes.first
+                  : (alvosSelecionados.isNotEmpty ? alvosSelecionados.first : null);
+              final todosEnviados = alvosSelecionados.isNotEmpty && pendentes.isEmpty;
+
               return AlertDialog(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 title: Row(
@@ -1675,12 +1698,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
                             secondary: TextButton(
                               onPressed: () async {
                                 setDlgState(() => enviados.add(d.chave));
-                                try {
-                                  final ok = await launchUrl(d.uri, mode: LaunchMode.externalApplication);
-                                  if (!ok) {
-                                    await launchUrl(d.uri, mode: LaunchMode.platformDefault);
-                                  }
-                                } catch (_) {}
+                                await abrirWhatsAppComFallback(d.uri);
                               },
                               style: TextButton.styleFrom(
                                 foregroundColor: const Color(0xFF0A369D),
@@ -1688,46 +1706,48 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
                                 minimumSize: Size.zero,
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              child: const Text('Abrir', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              child: Text(
+                                enviados.contains(d.chave) ? 'Reabrir' : 'Abrir',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
                             ),
                           ),
                         ),
                       ],
                       const SizedBox(height: 6),
                       ElevatedButton.icon(
-                        onPressed: qtdSel == 0
+                        onPressed: proximo == null
                             ? null
-                            : () {
-                                final alvos = destinosWhats
-                                    .where((d) => selecionados.contains(d.chave))
-                                    .toList();
-                                setDlgState(() {
-                                  for (final d in alvos) {
-                                    enviados.add(d.chave);
-                                  }
-                                });
-                                for (final d in alvos) {
-                                  launchUrl(d.uri, mode: LaunchMode.externalApplication).catchError((_) => false);
-                                }
+                            : () async {
+                                final alvo = proximo;
+                                setDlgState(() => enviados.add(alvo.chave));
+                                await abrirWhatsAppComFallback(alvo.uri);
                               },
-                        icon: const Icon(Icons.chat, size: 17),
+                        icon: Icon(todosEnviados ? Icons.check_circle : Icons.chat, size: 17),
                         label: Text(
-                          qtdSel == 0
+                          proximo == null
                               ? 'Selecione ao menos 1 contato acima'
-                              : 'Enviar WhatsApp ($qtdSel selecionado${qtdSel > 1 ? 's' : ''})',
+                              : (todosEnviados
+                                  ? 'Todos selecionados abertos ✓ (Reenviar ${proximo.titulo})'
+                                  : (alvosSelecionados.length > 1
+                                      ? 'Enviar WhatsApp (${alvosSelecionados.length - pendentes.length + 1}/${alvosSelecionados.length}: ${proximo.titulo})'
+                                      : 'Enviar WhatsApp p/ ${proximo.titulo}')),
+                          overflow: TextOverflow.ellipsis,
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF25D366),
+                          backgroundColor: todosEnviados
+                              ? const Color(0xFF15803D)
+                              : const Color(0xFF25D366),
                           foregroundColor: Colors.white,
                           disabledBackgroundColor: const Color(0xFFCBD5E1),
                           disabledForegroundColor: const Color(0xFF64748B),
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         ),
                       ),
-                      if (qtdSel > 1) ...[
+                      if (alvosSelecionados.length > 1) ...[
                         const SizedBox(height: 4),
                         const Text(
-                          'Dica: se o navegador bloquear a 2ª aba automática, toque em "Abrir" ao lado do contato.',
+                          'O navegador abre 1 conversa por clique: envie a 1ª e volte aqui para clicar na próxima.',
                           style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                         ),
                       ],
@@ -1735,12 +1755,7 @@ class _AtsFormScreenState extends State<AtsFormScreen> {
                       OutlinedButton.icon(
                         onPressed: () async {
                           setDlgState(() => enviados.add('geral'));
-                          try {
-                            final ok = await launchUrl(whatsGeralUri, mode: LaunchMode.externalApplication);
-                            if (!ok) {
-                              await launchUrl(whatsGeralUri, mode: LaunchMode.platformDefault);
-                            }
-                          } catch (_) {}
+                          await abrirWhatsAppComFallback(whatsGeralUri);
                         },
                         icon: const Icon(Icons.share_outlined, size: 17),
                         label: Text(
