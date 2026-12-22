@@ -721,15 +721,32 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
                 ),
               ),
 
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-                child: Text(
-                  'Chamados de Hoje',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0C1A30),
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Chamados de Hoje',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0C1A30),
+                      ),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () => _abrirModalChamadoEmLocal(context),
+                      icon: const Icon(Icons.add_location_alt_outlined, size: 16),
+                      label: const Text('Novo Chamado em Local'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0A369D),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ],
                 ),
               ),
 
@@ -2120,6 +2137,281 @@ class _TecnicoDashboardState extends State<TecnicoDashboard> {
       120, 1, 99, 96, 0, 0, 0, 2, 0, 1, 244, 113, 100, 166, 0, 0, 0, 0, 73, 69,
       78, 68, 174, 66, 96, 130
     ]);
+  }
+
+  Future<void> _abrirModalChamadoEmLocal(BuildContext context) async {
+    final formKey = GlobalKey<FormState>();
+    final razaoCtrl = TextEditingController();
+    final contatoCtrl = TextEditingController();
+    final telefoneCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final cidadeCtrl = TextEditingController();
+    final enderecoCtrl = TextEditingController();
+    final fabricanteCtrl = TextEditingController();
+    final modeloCtrl = TextEditingController();
+    final serieCtrl = TextEditingController();
+    final defeitoCtrl = TextEditingController();
+    String tipoAtendimento = 'MANUTENÇÃO';
+    bool salvando = false;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              title: const Row(
+                children: [
+                  Icon(Icons.add_location_alt_outlined, color: Color(0xFF0A369D)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Novo Chamado em Local',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 480,
+                child: Form(
+                  key: formKey,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: const Text(
+                            'O chamado será aberto diretamente em atendimento para você e aparecerá imediatamente no painel do Gerente.',
+                            style: TextStyle(fontSize: 11, color: Color(0xFF1E3A8A)),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: razaoCtrl,
+                          autofocus: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Cliente / Razão Social *',
+                            hintText: 'Ex: Metalúrgica Haas',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          validator: (v) =>
+                              (v == null || v.trim().isEmpty) ? 'Informe o nome do cliente' : null,
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: contatoCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Contato no Local',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextFormField(
+                                controller: telefoneCtrl,
+                                keyboardType: TextInputType.phone,
+                                decoration: const InputDecoration(
+                                  labelText: 'Telefone / WhatsApp',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          controller: emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: const InputDecoration(
+                            labelText: 'E-mail do Cliente',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: cidadeCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Cidade',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                value: tipoAtendimento,
+                                decoration: const InputDecoration(
+                                  labelText: 'Tipo de Atendimento',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'MANUTENÇÃO', child: Text('MANUTENÇÃO')),
+                                  DropdownMenuItem(value: 'SERV. ENG.', child: Text('SERV. ENG.')),
+                                  DropdownMenuItem(value: 'INSTALAÇÃO', child: Text('INSTALAÇÃO')),
+                                  DropdownMenuItem(value: 'GARANTIA', child: Text('GARANTIA')),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) setDialogState(() => tipoAtendimento = v);
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          controller: enderecoCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Endereço',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: fabricanteCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Fabricante',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextFormField(
+                                controller: modeloCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Máquina / Modelo',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          controller: serieCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Nº de Série',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          controller: defeitoCtrl,
+                          maxLines: 2,
+                          decoration: const InputDecoration(
+                            labelText: 'Defeito / Serviço Solicitado',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: salvando ? null : () => Navigator.pop(dialogCtx),
+                  child: const Text('Cancelar'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: salvando
+                      ? null
+                      : () async {
+                          if (!(formKey.currentState?.validate() ?? false)) return;
+                          setDialogState(() => salvando = true);
+                          try {
+                            final novo = await ChamadosService.instance.criarChamadoEmLocal(
+                              razaoSocial: razaoCtrl.text.trim(),
+                              contato: contatoCtrl.text.trim(),
+                              telefone: telefoneCtrl.text.trim(),
+                              emailCliente: emailCtrl.text.trim(),
+                              cidade: cidadeCtrl.text.trim(),
+                              endereco: enderecoCtrl.text.trim(),
+                              fabricante: fabricanteCtrl.text.trim(),
+                              modeloMaquina: modeloCtrl.text.trim(),
+                              numeroSerie: serieCtrl.text.trim(),
+                              defeitoRelatado: defeitoCtrl.text.trim(),
+                              tipoAtendimento: tipoAtendimento,
+                            );
+                            if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                            await _carregarChamadosDoTecnico();
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Chamado ${novo.numeroAts} aberto em local! Já visível para o Gerente.',
+                                ),
+                                backgroundColor: const Color(0xFF10B981),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setDialogState(() => salvando = false);
+                            }
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Não foi possível abrir o chamado em local. Verifique sua conexão e tente novamente.',
+                                  ),
+                                  backgroundColor: Color(0xFFDC2626),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  icon: salvando
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.check_circle_outline, size: 16),
+                  label: Text(salvando ? 'Abrindo...' : 'Abrir Chamado'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0A369D),
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 }
 

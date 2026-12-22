@@ -36,11 +36,11 @@ class ChamadoStatus {
 class Chamado {
   /// Projeção mínima para listagens leves (redução estrita de tráfego AppSec)
   static const String selectColumnsMinimas = 
-      'id, numero_ats, razao_social, status, token_url, modelo_maquina, fabricante, numero_serie, defeito_relatado, endereco, telefone, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, relatorio_gerente_data, custo_total_gerado, relatorio_custos_json, created_at';
+      'id, numero_ats, razao_social, status, token_url, modelo_maquina, fabricante, numero_serie, defeito_relatado, endereco, telefone, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, relatorio_gerente_data, custo_total_gerado, relatorio_custos_json, aprovacao_interna, aprovado_por_gerente_id, aprovado_por_gerente_nome, aprovado_internamente_em, origem_abertura, created_at';
 
   /// Projeção completa para detalhes do chamado
   static const String selectColumnsCompletas = 
-      'id, numero_ats, razao_social, cnpj, inscricao_estadual, telefone, cliente_email, email_cliente, endereco, cidade, contato, tipo_atendimento, fabricante, modelo_maquina, numero_serie, defeito_relatado, servico_executado, token_url, status, taxa_horaria_comercial, taxa_horaria_extra, taxa_horaria_especial, taxa_km, km_estimado, hora_viagem_estimada, valor_estimado_total, termos_aceitos, aceite_data, responsavel_aceite_nome, responsavel_aceite_cargo, assinatura_url, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, relatorio_gerente_data, custo_total_gerado, relatorio_custos_json, tecnico_id, tecnico_nome, tecnico2_id, tecnico2_nome, created_at, updated_at';
+      'id, numero_ats, razao_social, cnpj, inscricao_estadual, telefone, cliente_email, email_cliente, endereco, cidade, contato, tipo_atendimento, fabricante, modelo_maquina, numero_serie, defeito_relatado, servico_executado, token_url, status, taxa_horaria_comercial, taxa_horaria_extra, taxa_horaria_especial, taxa_km, km_estimado, hora_viagem_estimada, valor_estimado_total, termos_aceitos, aceite_data, responsavel_aceite_nome, responsavel_aceite_cargo, assinatura_url, orcamento_pdf_url, relatorio_pdf_url, relatorio_versao, relatorio_gerente_enviado, relatorio_gerente_data, custo_total_gerado, relatorio_custos_json, aprovacao_interna, aprovado_por_gerente_id, aprovado_por_gerente_nome, aprovado_internamente_em, origem_abertura, tecnico_id, tecnico_nome, tecnico2_id, tecnico2_nome, created_at, updated_at';
 
   final String id;
   final String numeroAts;
@@ -97,6 +97,13 @@ class Chamado {
   final DateTime? relatorioGerenteData;
   final double custoTotalGerado;
   final Map<String, dynamic>? relatorioCustosJson;
+
+  // Aprovação Interna (Gerente) e Origem de Abertura
+  final bool aprovacaoInterna;
+  final String? aprovadoPorGerenteId;
+  final String? aprovadoPorGerenteNome;
+  final DateTime? aprovadoInternamenteEm;
+  final String origemAbertura;
 
   // Mídia adicional e sincronização offline-first
   final String? videoUrl;
@@ -159,6 +166,11 @@ class Chamado {
     this.relatorioGerenteData,
     this.custoTotalGerado = 0.0,
     this.relatorioCustosJson,
+    this.aprovacaoInterna = false,
+    this.aprovadoPorGerenteId,
+    this.aprovadoPorGerenteNome,
+    this.aprovadoInternamenteEm,
+    this.origemAbertura = 'gerente',
     this.videoUrl,
     this.pendingSync = false,
     this.tecnicoId,
@@ -217,6 +229,11 @@ class Chamado {
     DateTime? relatorioGerenteData,
     double? custoTotalGerado,
     Map<String, dynamic>? relatorioCustosJson,
+    bool? aprovacaoInterna,
+    String? aprovadoPorGerenteId,
+    String? aprovadoPorGerenteNome,
+    DateTime? aprovadoInternamenteEm,
+    String? origemAbertura,
     String? videoUrl,
     bool? pendingSync,
     String? tecnicoId,
@@ -268,6 +285,11 @@ class Chamado {
       relatorioGerenteData: relatorioGerenteData ?? this.relatorioGerenteData,
       custoTotalGerado: custoTotalGerado ?? this.custoTotalGerado,
       relatorioCustosJson: relatorioCustosJson ?? this.relatorioCustosJson,
+      aprovacaoInterna: aprovacaoInterna ?? this.aprovacaoInterna,
+      aprovadoPorGerenteId: aprovadoPorGerenteId ?? this.aprovadoPorGerenteId,
+      aprovadoPorGerenteNome: aprovadoPorGerenteNome ?? this.aprovadoPorGerenteNome,
+      aprovadoInternamenteEm: aprovadoInternamenteEm ?? this.aprovadoInternamenteEm,
+      origemAbertura: origemAbertura ?? this.origemAbertura,
       videoUrl: videoUrl ?? this.videoUrl,
       pendingSync: pendingSync ?? this.pendingSync,
       tecnicoId: tecnicoId ?? this.tecnicoId,
@@ -324,6 +346,11 @@ class Chamado {
       'relatorio_gerente_data': relatorioGerenteData?.toIso8601String(),
       'custo_total_gerado': custoTotalGerado,
       'relatorio_custos_json': relatorioCustosJson,
+      'aprovacao_interna': aprovacaoInterna,
+      'aprovado_por_gerente_id': aprovadoPorGerenteId,
+      'aprovado_por_gerente_nome': aprovadoPorGerenteNome,
+      'aprovado_internamente_em': aprovadoInternamenteEm?.toIso8601String(),
+      'origem_abertura': origemAbertura,
       'video_url': videoUrl,
       'pending_sync': pendingSync,
       'tecnico_id': tecnicoId,
@@ -381,6 +408,11 @@ class Chamado {
       'relatorio_gerente_data': relatorioGerenteData?.toIso8601String(),
       'custo_total_gerado': custoTotalGerado,
       'relatorio_custos_json': relatorioCustosJson,
+      'aprovacao_interna': aprovacaoInterna,
+      'aprovado_por_gerente_id': aprovadoPorGerenteId,
+      'aprovado_por_gerente_nome': aprovadoPorGerenteNome,
+      'aprovado_internamente_em': aprovadoInternamenteEm?.toIso8601String(),
+      'origem_abertura': origemAbertura,
       'tecnico_id': tecnicoId,
       'tecnico_nome': tecnicoNome,
       'tecnico2_id': tecnico2Id,
@@ -438,6 +470,13 @@ class Chamado {
                   map['relatorio_custos_json'].toString().trim().isNotEmpty
               ? Map<String, dynamic>.from(json.decode(map['relatorio_custos_json'].toString()) as Map)
               : null),
+      aprovacaoInterna: map['aprovacao_interna'] == true,
+      aprovadoPorGerenteId: map['aprovado_por_gerente_id']?.toString(),
+      aprovadoPorGerenteNome: map['aprovado_por_gerente_nome']?.toString(),
+      aprovadoInternamenteEm: map['aprovado_internamente_em'] != null
+          ? DateTime.tryParse(map['aprovado_internamente_em'].toString())
+          : null,
+      origemAbertura: map['origem_abertura']?.toString() ?? 'gerente',
       videoUrl: map['video_url']?.toString(),
       pendingSync: map['pending_sync'] == true,
       tecnicoId: map['tecnico_id']?.toString(),

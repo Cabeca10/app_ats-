@@ -773,6 +773,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                               DataColumn(label: Text('Cliente / Razão Social', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                               DataColumn(label: Text('Máquina / Equipamento', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                               DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                              DataColumn(label: Text('Aprovação Interna', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                               DataColumn(label: Text('Técnico 1', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                               DataColumn(label: Text('Técnico 2', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                               DataColumn(label: Text('Abertura', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
@@ -796,9 +797,33 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                               return DataRow(
                                 cells: [
                                   DataCell(
-                                    Text(
-                                      c.numeroAts.toUpperCase().startsWith('ATS-') ? c.numeroAts : 'ATS-${c.numeroAts}',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A369D), fontSize: 13),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          c.numeroAts.toUpperCase().startsWith('ATS-') ? c.numeroAts : 'ATS-${c.numeroAts}',
+                                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A369D), fontSize: 13),
+                                        ),
+                                        if (c.origemAbertura == 'tecnico_campo') ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE0F2FE),
+                                              borderRadius: BorderRadius.circular(4),
+                                              border: Border.all(color: const Color(0xFF7DD3FC)),
+                                            ),
+                                            child: const Text(
+                                              'LOCAL',
+                                              style: TextStyle(
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0369A1),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
                                   DataCell(
@@ -808,6 +833,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                                     Text(c.modeloMaquina ?? 'Em levantamento', style: const TextStyle(fontSize: 12)),
                                   ),
                                   DataCell(_buildStatusBadge(c.status)),
+                                  DataCell(_buildAprovacaoInternaCell(context, c)),
                                   DataCell(
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -1018,6 +1044,132 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildAprovacaoInternaCell(BuildContext context, Chamado c) {
+    final podeAprovarInternamente = c.status == ChamadoStatus.orcamentoPendenteEnvio ||
+        c.status == ChamadoStatus.orcamentoEnviado ||
+        c.status == ChamadoStatus.novo;
+
+    if (podeAprovarInternamente) {
+      return Tooltip(
+        message: 'Habilitar aprovação interna (cliente com crédito já aprovado)',
+        child: InkWell(
+          onTap: () => _confirmarAprovacaoInterna(context, c),
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: Checkbox(
+                    value: false,
+                    onChanged: (_) => _confirmarAprovacaoInterna(context, c),
+                    activeColor: const Color(0xFF10B981),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Text(
+                  'Aprovar',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0A369D),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (c.aprovacaoInterna) {
+      final quem = c.aprovadoPorGerenteNome?.trim().isNotEmpty == true
+          ? ' por ${c.aprovadoPorGerenteNome}'
+          : '';
+      return Tooltip(
+        message: c.origemAbertura == 'tecnico_campo'
+            ? 'Aberto em local pelo técnico'
+            : 'Aprovado internamente$quem',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFECFDF5),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: const Color(0xFF6EE7B7)),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.check_box_rounded, size: 15, color: Color(0xFF059669)),
+              SizedBox(width: 4),
+              Text(
+                'Interna',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF065F46),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Text(
+      c.termosAceitos ? 'Cliente' : '-',
+      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+    );
+  }
+
+  Future<void> _confirmarAprovacaoInterna(BuildContext context, Chamado c) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Aprovação Interna (Gerente)'),
+        content: Text(
+          'Confirmar aprovação interna para ${c.razaoSocial} (${c.numeroAts})?\n\n'
+          'O chamado passará diretamente para ORÇAMENTO APROVADO sem necessidade de assinatura do cliente, liberando a atribuição de técnico.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            icon: const Icon(Icons.verified_outlined, size: 16),
+            label: const Text('Aprovar Internamente'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+              foregroundColor: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true) return;
+
+    final ok = await ChamadosService.instance.aprovarInternamente(c);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Chamado ${c.numeroAts} aprovado internamente! Já disponível para atribuir técnico.'
+              : 'Não foi possível aprovar internamente. Tente novamente.',
+        ),
+        backgroundColor: ok ? const Color(0xFF10B981) : const Color(0xFFDC2626),
+        behavior: SnackBarBehavior.floating,
+      ),
     );
   }
 
@@ -1266,9 +1418,33 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                               return DataRow(
                                 cells: [
                                   DataCell(
-                                    Text(
-                                      c.numeroAts.toUpperCase().startsWith('ATS-') ? c.numeroAts : 'ATS-${c.numeroAts}',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A369D), fontSize: 13),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          c.numeroAts.toUpperCase().startsWith('ATS-') ? c.numeroAts : 'ATS-${c.numeroAts}',
+                                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0A369D), fontSize: 13),
+                                        ),
+                                        if (c.origemAbertura == 'tecnico_campo') ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE0F2FE),
+                                              borderRadius: BorderRadius.circular(4),
+                                              border: Border.all(color: const Color(0xFF7DD3FC)),
+                                            ),
+                                            child: const Text(
+                                              'LOCAL',
+                                              style: TextStyle(
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0369A1),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
                                   DataCell(
@@ -1278,6 +1454,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                                     Text(c.modeloMaquina ?? 'Em levantamento', style: const TextStyle(fontSize: 12)),
                                   ),
                                   DataCell(_buildStatusBadge(c.status)),
+                                  DataCell(_buildAprovacaoInternaCell(context, c)),
                                   DataCell(
                                     OutlinedButton.icon(
                                       onPressed: () async {
@@ -3063,6 +3240,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
     final telefoneCtrl = TextEditingController();
     final maquinaCtrl = TextEditingController();
     final defeitoCtrl = TextEditingController();
+    bool aprovacaoInterna = false;
 
     showDialog(
       context: context,
@@ -3159,6 +3337,29 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                             contentPadding: const EdgeInsets.all(12),
                           ),
                         ),
+                        const SizedBox(height: 10),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDF4),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFBBF7D0)),
+                          ),
+                          child: CheckboxListTile(
+                            value: aprovacaoInterna,
+                            onChanged: (v) => setDialogState(() => aprovacaoInterna = v ?? false),
+                            activeColor: const Color(0xFF10B981),
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: const Text(
+                              'Aprovação Interna (crédito já aprovado)',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF065F46)),
+                            ),
+                            subtitle: const Text(
+                              'Libera para atribuir técnico sem aguardar assinatura do cliente.',
+                              style: TextStyle(fontSize: 11, color: Color(0xFF047857)),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -3181,6 +3382,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                         telefone: telefoneCtrl.text.trim(),
                         modeloMaquina: maquinaCtrl.text.trim(),
                         defeitoRelatado: defeitoCtrl.text.trim(),
+                        aprovacaoInterna: aprovacaoInterna,
                       );
 
                       if (context.mounted) {
@@ -3202,7 +3404,7 @@ class _GerenteDashboardState extends State<GerenteDashboard> {
                     backgroundColor: const Color(0xFF0A369D),
                     foregroundColor: Colors.white,
                   ),
-                  child: const Text('Gerar Link de Proposta'),
+                  child: Text(aprovacaoInterna ? 'Criar e Aprovar' : 'Gerar Link de Proposta'),
                 ),
               ],
             );

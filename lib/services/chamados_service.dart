@@ -384,6 +384,91 @@ class ChamadosService {
     return false;
   }
 
+  /// Aprova internamente um chamado (crédito já aprovado) sem necessidade de assinatura do cliente
+  Future<bool> aprovarInternamente(Chamado chamado) async {
+    final user = Supabase.instance.client.auth.currentUser;
+    final agora = DateTime.now();
+    final nomeGerente = user?.userMetadata?['nome']?.toString() ??
+        user?.userMetadata?['full_name']?.toString() ??
+        user?.email?.split('@').first ??
+        'Gerente';
+
+    try {
+      await Supabase.instance.client.from('chamados').update({
+        'status': ChamadoStatus.aprovadoPendente,
+        'aprovacao_interna': true,
+        'aprovado_por_gerente_id': user?.id,
+        'aprovado_por_gerente_nome': nomeGerente,
+        'aprovado_internamente_em': agora.toUtc().toIso8601String(),
+        'updated_at': agora.toUtc().toIso8601String(),
+      }).eq('id', chamado.id);
+
+      final lista = List<Chamado>.from(chamadosNotifier.value);
+      final idx = lista.indexWhere((c) => c.id == chamado.id);
+      if (idx != -1) {
+        lista[idx] = lista[idx].copyWith(
+          status: ChamadoStatus.aprovadoPendente,
+          aprovacaoInterna: true,
+          aprovadoPorGerenteId: user?.id,
+          aprovadoPorGerenteNome: nomeGerente,
+          aprovadoInternamenteEm: agora,
+          updatedAt: agora,
+        );
+        chamadosNotifier.value = lista;
+      }
+      return true;
+    } catch (e, stack) {
+      await AuthSecurityService.tratarErroSessao(e);
+      if (kDebugMode) {
+        debugPrint('[ChamadosService] Erro ao aprovar internamente: $e\n$stack');
+      }
+      return false;
+    }
+  }
+
+  /// Cria um Chamado em Local aberto diretamente pelo Técnico em campo via RPC segura
+  Future<Chamado> criarChamadoEmLocal({
+    required String razaoSocial,
+    String? contato,
+    String? telefone,
+    String? emailCliente,
+    String? cidade,
+    String? endereco,
+    String? fabricante,
+    String? modeloMaquina,
+    String? numeroSerie,
+    String? defeitoRelatado,
+    String tipoAtendimento = 'MANUTENÇÃO',
+  }) async {
+    final res = await Supabase.instance.client.rpc(
+      'criar_chamado_em_local',
+      params: {
+        'p_razao_social': razaoSocial.trim(),
+        'p_contato': contato?.trim().isNotEmpty == true ? contato!.trim() : null,
+        'p_telefone': telefone?.trim().isNotEmpty == true ? telefone!.trim() : null,
+        'p_email_cliente': emailCliente?.trim().isNotEmpty == true ? emailCliente!.trim() : null,
+        'p_cidade': cidade?.trim().isNotEmpty == true ? cidade!.trim() : null,
+        'p_endereco': endereco?.trim().isNotEmpty == true ? endereco!.trim() : null,
+        'p_fabricante': fabricante?.trim().isNotEmpty == true ? fabricante!.trim() : null,
+        'p_modelo_maquina': modeloMaquina?.trim().isNotEmpty == true ? modeloMaquina!.trim() : null,
+        'p_numero_serie': numeroSerie?.trim().isNotEmpty == true ? numeroSerie!.trim() : null,
+        'p_defeito_relatado': defeitoRelatado?.trim().isNotEmpty == true ? defeitoRelatado!.trim() : null,
+        'p_tipo_atendimento': tipoAtendimento,
+      },
+    );
+
+    if (res is! Map) {
+      throw Exception('Resposta inválida ao criar chamado em local.');
+    }
+
+    final novo = Chamado.fromMap(Map<String, dynamic>.from(res));
+    final lista = List<Chamado>.from(chamadosNotifier.value);
+    lista.removeWhere((c) => c.id == novo.id);
+    lista.insert(0, novo);
+    chamadosNotifier.value = lista;
+    return novo;
+  }
+
   /// Cria uma nova proposta simplificada aberta pelo Gerente com compatibilidade de telefone e fone
   Future<Chamado> criarNovoChamado({
     required String contato,
@@ -396,6 +481,7 @@ class ChamadosService {
     String defeitoRelatado = '',
     String? razaoSocial,
     String? endereco,
+    bool aprovacaoInterna = false,
   }) async {
     final telFinal = telefone.trim().isNotEmpty ? telefone.trim() : (fone?.trim() ?? '');
     final agora = DateTime.now();
@@ -406,6 +492,13 @@ class ChamadosService {
     // Geração de UUID v4 válido conforme o tipo UUID das colunas no Postgres
     final token = const Uuid().v4();
     final novoUuid = const Uuid().v4();
+    final user = Supabase.instance.client.auth.currentUser;
+    final nomeGerente = aprovacaoInterna
+        ? (user?.userMetadata?['nome']?.toString() ??
+            user?.userMetadata?['full_name']?.toString() ??
+            user?.email?.split('@').first ??
+            'Gerente')
+        : null;
 
     Chamado novo = Chamado(
       id: novoUuid,
@@ -419,7 +512,12 @@ class ChamadosService {
       modeloMaquina: modeloMaquina,
       defeitoRelatado: defeitoRelatado,
       tokenUrl: token,
-      status: ChamadoStatus.orcamentoPendenteEnvio,
+      status: aprovacaoInterna ? ChamadoStatus.aprovadoPendente : ChamadoStatus.orcamentoPendenteEnvio,
+      aprovacaoInterna: aprovacaoInterna,
+      aprovadoPorGerenteId: aprovacaoInterna ? user?.id : null,
+      aprovadoPorGerenteNome: nomeGerente,
+      aprovadoInternamenteEm: aprovacaoInterna ? agora : null,
+      origemAbertura: 'gerente',
       createdAt: agora,
       pendingSync: false,
     );
