@@ -64,19 +64,19 @@ class OfflineStorageService {
     if (normalizedId.isEmpty) return;
     try {
       if (!_hiveInitialized) {
-        await Hive.initFlutter();
+        await Hive.initFlutter().timeout(const Duration(seconds: 2));
         _hiveInitialized = true;
       }
       if (_currentUserId != null && _currentUserId != normalizedId) {
-        await limparTudo();
+        await limparTudo().timeout(const Duration(seconds: 2), onTimeout: () {});
       }
       // Remove caixa legada não segregada caso exista no navegador/dispositivo
-      if (await Hive.boxExists(_boxPrefix)) {
-        await Hive.deleteBoxFromDisk(_boxPrefix);
+      if (await Hive.boxExists(_boxPrefix).timeout(const Duration(seconds: 1), onTimeout: () => false)) {
+        await Hive.deleteBoxFromDisk(_boxPrefix).timeout(const Duration(seconds: 1), onTimeout: () {});
       }
       _currentUserId = normalizedId;
       if (_box == null || !_box!.isOpen || _box!.name != boxName) {
-        _box = await Hive.openBox(boxName);
+        _box = await Hive.openBox(boxName).timeout(const Duration(seconds: 2));
       }
       if (kDebugMode) {
         debugPrint('[OfflineStorage] Box segregado ativo: $boxName');
@@ -141,7 +141,7 @@ class OfflineStorageService {
         await Hive.initFlutter();
         _hiveInitialized = true;
       }
-      final prefsBox = await Hive.openBox(_loginPrefsBoxName);
+      final prefsBox = await Hive.openBox(_loginPrefsBoxName).timeout(const Duration(seconds: 2));
       final lembrar = prefsBox.get(_rememberEmailKey, defaultValue: true) == true;
       final rawEmail = prefsBox.get(_lastEmailKey)?.toString().trim();
       return (
@@ -166,7 +166,7 @@ class OfflineStorageService {
         await Hive.initFlutter();
         _hiveInitialized = true;
       }
-      final prefsBox = await Hive.openBox(_loginPrefsBoxName);
+      final prefsBox = await Hive.openBox(_loginPrefsBoxName).timeout(const Duration(seconds: 2));
       await prefsBox.put(_rememberEmailKey, lembrar);
       if (lembrar && email.trim().isNotEmpty) {
         await prefsBox.put(_lastEmailKey, email.trim());

@@ -70,9 +70,13 @@ class AuthSecurityService {
       _onRoleReset?.call();
       ChamadosService.instance.chamadosNotifier.value = [];
       TecnicosService.instance.tecnicosNotifier.value = [];
-      await OfflineStorageService.instance.limparTudo();
+      await OfflineStorageService.instance
+          .limparTudo()
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
       try {
-        await Supabase.instance.client.auth.signOut();
+        await Supabase.instance.client.auth
+            .signOut(scope: SignOutScope.local)
+            .timeout(const Duration(seconds: 3));
       } catch (_) {}
     } finally {
       _wipeInProgress = false;

@@ -13,18 +13,11 @@
       }).catch(function () {});
     }
     if ('serviceWorker' in navigator) {
-      var hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.getRegistrations().then(function (registrations) {
         if (!registrations || registrations.length === 0) return;
-        Promise.all(registrations.map(function (reg) {
-          return reg.unregister();
-        })).then(function (results) {
-          var anyUnregistered = results.some(Boolean);
-          if ((hadController || anyUnregistered) && !sessionStorage.getItem('pmach_sw_cleared_v2')) {
-            sessionStorage.setItem('pmach_sw_cleared_v2', '1');
-            window.location.reload();
-          }
-        }).catch(function () {});
+        registrations.forEach(function (reg) {
+          reg.unregister().catch(function () {});
+        });
       }).catch(function () {});
     }
   } catch (_) {}

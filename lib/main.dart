@@ -51,16 +51,18 @@ Future<void> main() async {
     return;
   }
 
-  // 2. Inicializa o Hive (sem carregar dados de usuário antes da confirmação de sessão)
-  await OfflineStorageService.instance.init();
+  // 2. Inicializa o Hive com timeout seguro para não travar no IndexedDB
+  try {
+    await OfflineStorageService.instance.init().timeout(const Duration(seconds: 4));
+  } catch (_) {}
 
-  // 3. Inicializa o Supabase com estrita anon_key/publishable_key pública
+  // 3. Inicializa o Supabase com estrita anon_key/publishable_key pública e timeout
   try {
     await Supabase.initialize(
       url: kSupabaseUrl.trim(),
       // ignore: deprecated_member_use
       anonKey: kSupabaseAnonKey.trim(),
-    );
+    ).timeout(const Duration(seconds: 8));
   } catch (e) {
     if (kDebugMode) {
       debugPrint('Aviso na inicialização do Supabase: $e');
@@ -248,6 +250,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
   Timer? _inactivityTimer;
   bool _initialCheckDone = false;
   bool _isPasswordRecovery = false;
+  String? _resolvingUserId;
+  Future<void>? _resolvingFuture;
   Session? _session;
 
   void _resetInactivityTimer() {
@@ -275,6 +279,12 @@ class _AuthWrapperState extends State<AuthWrapper> {
     if (_session?.user != null) {
       _inicializarSessao(_session!.user);
       _resetInactivityTimer();
+      // Garantia de fallback para nunca travar no spinner inicial
+      Future.delayed(const Duration(seconds: 10), () {
+        if (mounted && !_initialCheckDone) {
+          setState(() => _initialCheckDone = true);
+        }
+      });
     } else {
       _initialCheckDone = true;
     }
@@ -284,11 +294,16 @@ class _AuthWrapperState extends State<AuthWrapper> {
       if (mounted) {
         setState(() {
           _session = data.session;
+          if (data.event == AuthChangeEvent.signedOut) {
+            _isPasswordRecovery = false;
+            _initialCheckDone = true;
+          }
         });
       }
       if (data.event == AuthChangeEvent.signedOut) {
         _inactivityTimer?.cancel();
-        _isPasswordRecovery = false;
+        _resolvingUserId = null;
+        _resolvingFuture = null;
         AppAuthState.currentUserRole = null;
         ChamadosService.instance.chamadosNotifier.value = [];
         TecnicosService.instance.tecnicosNotifier.value = [];
@@ -296,13 +311,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
       } else if (data.event == AuthChangeEvent.passwordRecovery) {
         clearAuthParamsFromAddressBar();
         if (mounted) {
-          setState(() => _isPasswordRecovery = true);
+          setState(() {
+            _isPasswordRecovery = true;
+            _initialCheckDone = true;
+          });
         }
         _resetInactivityTimer();
       } else if (data.session?.user != null) {
         _resetInactivityTimer();
-        _resolverPerfilAutomatico(data.session!.user);
-        ChamadosService.instance.inicializarESincronizar();
+        _inicializarSessao(data.session!.user);
       }
     });
   }
@@ -312,7 +329,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       await _resolverPerfilAutomatico(user);
       ChamadosService.instance.inicializarESincronizar();
     } finally {
-      if (mounted) {
+      if (mounted && !_initialCheckDone) {
         setState(() {
           _initialCheckDone = true;
         });
@@ -320,7 +337,21 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
   }
 
-  Future<void> _resolverPerfilAutomatico(User user) async {
+  Future<void> _resolverPerfilAutomatico(User user) {
+    if (_resolvingFuture != null && _resolvingUserId == user.id) {
+      return _resolvingFuture!;
+    }
+    _resolvingUserId = user.id;
+    final future = _executarResolucaoPerfil(user).whenComplete(() {
+      if (_resolvingUserId == user.id) {
+        _resolvingFuture = null;
+      }
+    });
+    _resolvingFuture = future;
+    return future;
+  }
+
+  Future<void> _executarResolucaoPerfil(User user) async {
     String? role;
     bool contaDesativada = false;
     bool consultaServidorOk = false;
@@ -330,7 +361,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
           .from('usuarios')
           .select('role, perfil, ativo')
           .eq('id', user.id)
-          .maybeSingle();
+          .maybeSingle()
+          .timeout(const Duration(seconds: 8));
       consultaServidorOk = true;
       if (row != null) {
         if (row['ativo'] == false) {
@@ -347,15 +379,23 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
     if (!consultaServidorOk || contaDesativada || role == null || role.isEmpty) {
       await AuthSecurityService.executarSignOutPorFalhaDePerfil(lastError);
+      if (mounted) {
+        setState(() {
+          _session = Supabase.instance.client.auth.currentSession;
+          _initialCheckDone = true;
+        });
+      }
       return;
     }
 
-    await OfflineStorageService.instance.ativarUsuario(user.id);
+    try {
+      await OfflineStorageService.instance
+          .ativarUsuario(user.id)
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
     TecnicosService.instance.inicializarESincronizar();
 
     final normalizedRole = role.toLowerCase().trim();
-    AppAuthState.currentUserRole = normalizedRole;
-
     final String novoRole;
     if (normalizedRole == 'gerente_tecnico') {
       // Perfil híbrido: mantém a aba selecionada pelo usuário (persistida no Hive do usuário)
@@ -369,13 +409,20 @@ class _AuthWrapperState extends State<AuthWrapper> {
       novoRole = 'Técnico';
     }
 
-    await OfflineStorageService.instance.salvarPerfilSelecionado(novoRole);
+    try {
+      await OfflineStorageService.instance
+          .salvarPerfilSelecionado(novoRole)
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
 
-    if (mounted && AppAuthState.selectedRole != novoRole) {
+    if (mounted) {
       setState(() {
+        AppAuthState.currentUserRole = normalizedRole;
         AppAuthState.selectedRole = novoRole;
+        _initialCheckDone = true;
       });
     } else {
+      AppAuthState.currentUserRole = normalizedRole;
       AppAuthState.selectedRole = novoRole;
     }
   }
