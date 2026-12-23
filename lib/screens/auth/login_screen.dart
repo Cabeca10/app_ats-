@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../main.dart';
 import '../../services/chamados_service.dart';
@@ -20,6 +21,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   
   bool _isLoading = false;
   bool _obscurePassword = true;
+  bool _rememberEmail = true;
 
   late AnimationController _fadeController;
   late Animation<double> _fadeAnimation;
@@ -36,6 +38,18 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       curve: Curves.easeIn,
     );
     _fadeController.forward();
+    _carregarUltimoEmail();
+  }
+
+  Future<void> _carregarUltimoEmail() async {
+    final pref = await OfflineStorageService.instance.obterPreferenciaLogin();
+    if (!mounted) return;
+    setState(() {
+      _rememberEmail = pref.lembrar;
+      if (_emailController.text.trim().isEmpty && pref.email != null) {
+        _emailController.text = pref.email!;
+      }
+    });
   }
 
   @override
@@ -237,6 +251,11 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           AppAuthState.selectedRole = 'Técnico';
         }
 
+        await OfflineStorageService.instance.salvarPreferenciaLogin(
+          email: email,
+          lembrar: _rememberEmail,
+        );
+        TextInput.finishAutofillContext();
         await OfflineStorageService.instance.salvarPerfilSelecionado(AppAuthState.selectedRole);
         ChamadosService.instance.inicializarESincronizar();
       }
@@ -514,109 +533,168 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                               const SizedBox(height: 24),
 
                               // Email Input
-                              TextFormField(
-                                controller: _emailController,
-                                keyboardType: TextInputType.emailAddress,
-                                style: const TextStyle(color: Colors.white, fontSize: 15),
-                                decoration: InputDecoration(
-                                  labelText: 'E-mail',
-                                  labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
-                                  prefixIcon: Icon(Icons.email_outlined, color: Colors.grey.shade400),
-                                  filled: true,
-                                  fillColor: Colors.white.withOpacity(0.04),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.1)),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.15)),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: const BorderSide(color: Color(0xFF4A90E2), width: 1.5),
-                                  ),
-                                  errorStyle: const TextStyle(color: Colors.redAccent),
-                                ),
-                                validator: (value) {
-                                  if (value == null || value.trim().isEmpty) {
-                                    return 'Por favor, insira seu e-mail';
-                                  }
-                                  if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value.trim())) {
-                                    return 'Insira um e-mail válido';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              const SizedBox(height: 20),
-
-                              // Password Input
-                              TextFormField(
-                                controller: _passwordController,
-                                obscureText: _obscurePassword,
-                                style: const TextStyle(color: Colors.white, fontSize: 15),
-                                decoration: InputDecoration(
-                                  labelText: 'Senha',
-                                  labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
-                                  prefixIcon: Icon(Icons.lock_outline, color: Colors.grey.shade400),
-                                  suffixIcon: IconButton(
-                                    icon: Icon(
-                                      _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                                      color: Colors.grey.shade400,
+                              AutofillGroup(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    TextFormField(
+                                      controller: _emailController,
+                                      keyboardType: TextInputType.emailAddress,
+                                      autofillHints: const [AutofillHints.email, AutofillHints.username],
+                                      textInputAction: TextInputAction.next,
+                                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                                      decoration: InputDecoration(
+                                        labelText: 'E-mail',
+                                        labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+                                        prefixIcon: Icon(Icons.email_outlined, color: Colors.grey.shade400),
+                                        filled: true,
+                                        fillColor: Colors.white.withOpacity(0.04),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: BorderSide(color: Colors.white.withOpacity(0.1)),
+                                        ),
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: BorderSide(color: Colors.white.withOpacity(0.15)),
+                                        ),
+                                        focusedBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: const BorderSide(color: Color(0xFF4A90E2), width: 1.5),
+                                        ),
+                                        errorStyle: const TextStyle(color: Colors.redAccent),
+                                      ),
+                                      validator: (value) {
+                                        if (value == null || value.trim().isEmpty) {
+                                          return 'Por favor, insira seu e-mail';
+                                        }
+                                        if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value.trim())) {
+                                          return 'Insira um e-mail válido';
+                                        }
+                                        return null;
+                                      },
                                     ),
-                                    onPressed: () {
-                                      setState(() {
-                                        _obscurePassword = !_obscurePassword;
-                                      });
-                                    },
-                                  ),
-                                  filled: true,
-                                  fillColor: Colors.white.withOpacity(0.04),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.1)),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: BorderSide(color: Colors.white.withOpacity(0.15)),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: const BorderSide(color: Color(0xFF4A90E2), width: 1.5),
-                                  ),
-                                  errorStyle: const TextStyle(color: Colors.redAccent),
+                                    const SizedBox(height: 20),
+
+                                    // Password Input
+                                    TextFormField(
+                                      controller: _passwordController,
+                                      obscureText: _obscurePassword,
+                                      autofillHints: const [AutofillHints.password],
+                                      textInputAction: TextInputAction.done,
+                                      onFieldSubmitted: (_) {
+                                        if (!_isLoading) _handleAuth();
+                                      },
+                                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                                      decoration: InputDecoration(
+                                        labelText: 'Senha',
+                                        labelStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+                                        prefixIcon: Icon(Icons.lock_outline, color: Colors.grey.shade400),
+                                        suffixIcon: IconButton(
+                                          icon: Icon(
+                                            _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                            color: Colors.grey.shade400,
+                                          ),
+                                          onPressed: () {
+                                            setState(() {
+                                              _obscurePassword = !_obscurePassword;
+                                            });
+                                          },
+                                        ),
+                                        filled: true,
+                                        fillColor: Colors.white.withOpacity(0.04),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: BorderSide(color: Colors.white.withOpacity(0.1)),
+                                        ),
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: BorderSide(color: Colors.white.withOpacity(0.15)),
+                                        ),
+                                        focusedBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: const BorderSide(color: Color(0xFF4A90E2), width: 1.5),
+                                        ),
+                                        errorStyle: const TextStyle(color: Colors.redAccent),
+                                      ),
+                                      validator: (value) {
+                                        if (value == null || value.trim().isEmpty) {
+                                          return 'Por favor, insira sua senha';
+                                        }
+                                        if (value.length < 6) {
+                                          return 'A senha deve conter ao menos 6 caracteres';
+                                        }
+                                        return null;
+                                      },
+                                    ),
+                                  ],
                                 ),
-                                validator: (value) {
-                                  if (value == null || value.trim().isEmpty) {
-                                    return 'Por favor, insira sua senha';
-                                  }
-                                  if (value.length < 6) {
-                                    return 'A senha deve conter ao menos 6 caracteres';
-                                  }
-                                  return null;
-                                },
                               ),
                               const SizedBox(height: 12),
 
-                              // Forgot password link
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton(
-                                  onPressed: _abrirModalEsqueciSenha,
-                                  style: TextButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    minimumSize: Size.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  child: const Text(
-                                    'Esqueceu a senha?',
-                                    style: TextStyle(
-                                      color: Color(0xFF4A90E2),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
+                              // Remember email + Forgot password link
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  InkWell(
+                                    onTap: () async {
+                                      final novo = !_rememberEmail;
+                                      setState(() => _rememberEmail = novo);
+                                      await OfflineStorageService.instance.salvarPreferenciaLogin(
+                                        email: _emailController.text.trim(),
+                                        lembrar: novo,
+                                      );
+                                    },
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: Checkbox(
+                                            value: _rememberEmail,
+                                            onChanged: (val) async {
+                                              final novo = val ?? true;
+                                              setState(() => _rememberEmail = novo);
+                                              await OfflineStorageService.instance.salvarPreferenciaLogin(
+                                                email: _emailController.text.trim(),
+                                                lembrar: novo,
+                                              );
+                                            },
+                                            activeColor: const Color(0xFF0A369D),
+                                            side: BorderSide(color: Colors.grey.shade400),
+                                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Lembrar e-mail',
+                                          style: TextStyle(
+                                            color: Colors.grey.shade300,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ),
+                                  TextButton(
+                                    onPressed: _abrirModalEsqueciSenha,
+                                    style: TextButton.styleFrom(
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text(
+                                      'Esqueceu a senha?',
+                                      style: TextStyle(
+                                        color: Color(0xFF4A90E2),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               const SizedBox(height: 28),
 

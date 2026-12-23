@@ -10,6 +10,9 @@ class OfflineStorageService {
   OfflineStorageService._internal();
 
   static const String _boxPrefix = 'ats_offline_data';
+  static const String _loginPrefsBoxName = 'ats_login_prefs';
+  static const String _lastEmailKey = 'last_login_email';
+  static const String _rememberEmailKey = 'remember_login_email';
   static const String _selectedRoleKey = 'auth_selected_role';
   static const Set<String> _sensitiveKeys = {
     'token_url',
@@ -129,6 +132,52 @@ class OfflineStorageService {
   /// Remove completamente os dados em cache local do Hive ao encerrar sessão
   Future<void> limparCacheAoSair() async {
     await limparTudo();
+  }
+
+  /// Obtém a preferência local de preenchimento rápido do último e-mail (nunca armazena senha)
+  Future<({String? email, bool lembrar})> obterPreferenciaLogin() async {
+    try {
+      if (!_hiveInitialized) {
+        await Hive.initFlutter();
+        _hiveInitialized = true;
+      }
+      final prefsBox = await Hive.openBox(_loginPrefsBoxName);
+      final lembrar = prefsBox.get(_rememberEmailKey, defaultValue: true) == true;
+      final rawEmail = prefsBox.get(_lastEmailKey)?.toString().trim();
+      return (
+        email: (lembrar && rawEmail != null && rawEmail.isNotEmpty) ? rawEmail : null,
+        lembrar: lembrar,
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[OfflineStorage] Erro ao ler preferência de login: $e');
+      }
+      return (email: null, lembrar: true);
+    }
+  }
+
+  /// Salva ou remove apenas o último e-mail usado no login conforme preferência do usuário
+  Future<void> salvarPreferenciaLogin({
+    required String email,
+    required bool lembrar,
+  }) async {
+    try {
+      if (!_hiveInitialized) {
+        await Hive.initFlutter();
+        _hiveInitialized = true;
+      }
+      final prefsBox = await Hive.openBox(_loginPrefsBoxName);
+      await prefsBox.put(_rememberEmailKey, lembrar);
+      if (lembrar && email.trim().isNotEmpty) {
+        await prefsBox.put(_lastEmailKey, email.trim());
+      } else {
+        await prefsBox.delete(_lastEmailKey);
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[OfflineStorage] Erro ao salvar preferência de login: $e');
+      }
+    }
   }
 
   /// Salva ou atualiza um atendimento localmente com a flag de sincronização (sem campos sensíveis)
